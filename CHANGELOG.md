@@ -1,5 +1,12 @@
 # Changelog
 
+## 2026-12-05 22:30 WCAST
+
+- Added Linux rename and delete monitoring through a second fanotify group (kernel 5.17 or later).
+- Changed the risk rule: deleting files alone never leads to containment; disguising documents by renaming them does.
+- Added a rename-sweep simulation, kernel tests and end-to-end cases for renaming and bulk deletion.
+- Added `docs/ROADMAP.md` and updated the landing page roadmap.
+
 ## 2026-12-05 01:14 WCAST
 
 - Added project scope and specification review (`docs/SCOPE.md`).

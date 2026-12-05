@@ -99,6 +99,7 @@ function Simulator({ token }: { token: string }) {
         <span className="mr-auto text-sm">Simulate</span>
         {[
           ["ransomware", "Ransomware sweep"],
+          ["renamer", "Rename sweep"],
           ["beacon", "Reverse-shell beacon"],
           ["spike", "False alarm"],
         ].map(([id, label]) => (

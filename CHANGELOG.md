@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026-12-05 23:10 WCAST
+
+- The release workflow now installs each Linux archive on a clean machine before drafting a pre-release.
+- Added `v0.1.0` release notes, a download link on the landing page and in the README.
+
 ## 2026-12-05 22:50 WCAST
 
 - Fixed the installer: changing the watch list on reinstall would have switched enforcement on. Added install tests for it.

@@ -4,6 +4,10 @@ An open-source, self-hosted security daemon written in Rust. It watches file and
 
 > **Early preview.** It is tested against synthetic behaviour, not real malware. Do not rely on it for protection, and try it in dry run first.
 
+## Download
+
+Ready-made programs are on the [releases page](https://github.com/Aajibolah/project-aegis/releases), with install steps. The sections below build from source.
+
 ## Try it (any OS, touches nothing)
 
 Needs [Rust](https://rustup.rs) and Node 22.

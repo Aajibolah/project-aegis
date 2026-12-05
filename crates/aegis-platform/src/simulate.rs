@@ -14,6 +14,8 @@ use crate::{PlatformError, Responder};
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Scenario {
     Ransomware,
+    /// Disguises documents by renaming them, without writing anything.
+    Renamer,
     Beacon,
     Spike,
 }
@@ -22,6 +24,7 @@ impl Scenario {
     pub fn parse(name: &str) -> Option<Self> {
         match name {
             "ransomware" => Some(Self::Ransomware),
+            "renamer" => Some(Self::Renamer),
             "beacon" => Some(Self::Beacon),
             "spike" => Some(Self::Spike),
             _ => None,
@@ -79,7 +82,18 @@ impl Background {
         self.counter += 1;
         let i = rng.gen_range(0..self.processes.len());
         let (key, binary) = self.processes[i];
-        let kind = if binary.ends_with("browser") {
+        let kind = if binary.ends_with("editor") && rng.gen_bool(0.2) {
+            // An atomic save.
+            let name = self.counter % 500;
+            EventKind::FileRename {
+                from: format!("/home/demo/work/file{name}.txt.tmp").into(),
+                to: format!("/home/demo/work/file{name}.txt").into(),
+            }
+        } else if binary.ends_with("cargo") && rng.gen_bool(0.1) {
+            EventKind::FileDelete {
+                path: format!("/home/demo/work/target/file{}.o", self.counter % 500).into(),
+            }
+        } else if binary.ends_with("browser") {
             EventKind::NetConnect {
                 addr: ip(rng.gen_range(1..250)),
                 port: if rng.gen_bool(0.9) { 443 } else { 80 },
@@ -111,6 +125,19 @@ pub fn scenario(kind: Scenario, start: u64) -> Vec<SecurityEvent> {
                         path,
                         entropy: 7.97,
                         bytes: 90_000,
+                    },
+                )
+            })
+            .collect(),
+        Scenario::Renamer => (0..30)
+            .map(|i| {
+                event(
+                    p,
+                    start + i * 60,
+                    "/tmp/file-sorter",
+                    EventKind::FileRename {
+                        from: format!("/home/demo/documents/report{i}.docx").into(),
+                        to: format!("/home/demo/documents/report{i}.docx.locked").into(),
                     },
                 )
             })

@@ -1,7 +1,7 @@
-//! Linux support: fanotify for file writes, `/proc/net` sampling for outbound
-//! connections, pidfd signals and cgroup + nftables for containment.
+//! Linux support: fanotify for file writes, renames and deletes, `/proc/net`
+//! sampling for outbound connections, pidfd signals and cgroup + nftables for containment.
 //!
-//! Known limits: renames and deletes are not observed, connections shorter than
+//! Known limits: renames and deletes need Linux 5.17, connections shorter than
 //! the sampling interval can be missed, and nothing is blocked inline yet.
 
 use std::{
@@ -14,6 +14,7 @@ use aegis_core::ProcessKey;
 use crate::{procfs, EventSink, PlatformError};
 
 mod files;
+mod names;
 mod network;
 mod responder;
 
@@ -72,6 +73,15 @@ pub fn start_sensors(watch: &[PathBuf], sink: EventSink) -> Result<Vec<String>, 
         files::start(watch.clone(), sink.clone())?;
         let list: Vec<&Path> = watch.iter().map(PathBuf::as_path).collect();
         started.push(format!("fanotify file writes under {list:?}"));
+        // Older kernels and some filesystems cannot report these. Write
+        // monitoring still works there, so say so instead of failing.
+        match names::start(watch.clone(), sink.clone()) {
+            Ok(()) => started.push("fanotify renames and deletes".into()),
+            Err(e) => {
+                tracing::warn!("renames and deletes will NOT be observed: {e}");
+                started.push(format!("renames and deletes NOT observed ({e})"));
+            }
+        }
     }
     network::start(sink)?;
     started.push("outbound TCP sampling".into());

@@ -4,6 +4,8 @@ Based on the first engineering specification, reviewed before implementation. Ef
 
 ## Implementation status
 
+See [ROADMAP.md](ROADMAP.md) for the current order of work.
+
 | Phase | State |
 |---|---|
 | 0, 1 | Built. Section 3 items 1 to 7, 9 to 11 and 19 are addressed; item 8 is resolved by never sealing automatically |

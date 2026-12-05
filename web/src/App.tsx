@@ -25,9 +25,9 @@ const guardrails = [
 ]
 
 const roadmap = [
-  ["Done", "Core and detectors", "Feature extraction, the anomaly engine, replay, simulator and dashboard."],
-  ["Preview", "Linux", "File and network sensors, process suspension, connection blocking and signed unlock."],
-  ["Next", "Deeper Linux support", "eBPF inline blocking, rename and delete events, quarantine and TPM-backed keys."],
+  ["Done", "Preview", "Anomaly engine, dashboard, and on Linux: write, rename, delete and network monitoring with suspension and signed unlock."],
+  ["Next", "Ready to try", "A one-script service install and tagged binaries, then dry-run soaks on real machines."],
+  ["Then", "Proven and deeper", "Tuning, tests against realistic attacks, eBPF inline blocking, quarantine and TPM-backed keys."],
   ["Later", "Windows and macOS", "Depends on driver signing and Apple's Endpoint Security entitlement."],
 ]
 

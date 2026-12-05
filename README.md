@@ -17,7 +17,7 @@ Open the dashboard link it prints, then use the **Simulate** buttons.
 
 ## Run it on Linux
 
-Needs root, kernel 5.8 or later recommended, cgroup v2 and `nft`.
+Needs root, kernel 5.17 or later recommended, cgroup v2 and `nft`.
 
 ```bash
 cargo build --release
@@ -36,7 +36,7 @@ The API and dashboard listen on loopback only. For a remote machine use an SSH t
 
 1. Each process has a sliding window of recent activity, turned into a file or network feature vector.
 2. Half-Space Trees and variance detectors score it from 0 to 1.
-3. Behaviour that is only unusual is capped below containment; it needs a concrete risk sign, such as repeated encrypted-looking writes or a regular beacon on an odd port.
+3. Behaviour that is only unusual is capped below containment; it needs a concrete risk sign, such as repeated encrypted-looking writes, documents renamed to unknown extensions or a regular beacon on an odd port. Deleting files is never enough by itself.
 4. Three anomalous events from the same process trigger a response.
 5. Containment only ratchets up, and is released only with a signed token.
 
@@ -71,7 +71,8 @@ The dashboard accepts the same token. Containment stays in place if the daemon s
 
 - Linux only for live monitoring and enforcement. Windows and macOS run simulate and replay.
 - Nothing is blocked inside the system call; containment follows detection by a short delay.
-- File renames and deletes are not observed, and processes that exit immediately are missed.
+- Renames and deletes need kernel 5.17 or later and a filesystem with file handles; the daemon warns at startup if it cannot see them.
+- Processes that exit immediately are missed.
 - Connections shorter than the 250 ms sampling interval can be missed.
 - Connection blocking does not cut existing connections.
 - Tier 1 copy-on-write quarantine and TPM or Secure Enclave key storage are not built.
@@ -88,6 +89,7 @@ You host it yourself. There is no Aegis cloud, account or telemetry endpoint.
 | [`crates/`](crates/) | `core`, `ml`, `crypto`, `platform`, `daemon`, `cli` |
 | [`dashboard/`](dashboard/) | Local React dashboard, embedded in `aegisd` |
 | [`web/`](web/) | Public landing page |
+| [`docs/ROADMAP.md`](docs/ROADMAP.md) | What is done and what comes next |
 | [`docs/SCOPE.md`](docs/SCOPE.md) | Scope, problems found in the first specification, phases and costs |
 
 ## Contributing

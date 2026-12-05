@@ -20,15 +20,15 @@ Open the dashboard link it prints, then use the **Simulate** buttons.
 Needs root, kernel 5.17 or later recommended, cgroup v2 and `nft`.
 
 ```bash
+cd dashboard && npm ci && npm run build && cd ..
 cargo build --release
-sudo install target/release/aegisd /usr/local/bin/
-sudo aegisd init --keys-out /root/aegis-keys     # then move these keys off the machine
-sudo aegisd daemon --watch /home                 # dry run: observes only
-sudo aegisd daemon --watch /home --enforce       # after a trial period
-sudo aegisd dashboard                            # prints the dashboard link
+sudo ./scripts/install.sh --watch /home    # installs the service in dry run
+sudo aegisd dashboard                      # prints the dashboard link
 ```
 
-A systemd unit is in [`packaging/`](packaging/); copy [`policy/default-rules.toml`](policy/default-rules.toml) to `/etc/aegis/rules.toml`.
+The installer puts settings in `/etc/aegis` and operator keys in `/root/aegis-keys`; move those keys off the machine. After a trial period, add `--enforce` to `/etc/aegis/aegisd.env` and run `sudo systemctl restart aegisd`.
+
+To remove it: `sudo ./scripts/install.sh --uninstall` (add `--purge` to delete settings and state too). It refuses while processes are still contained.
 
 The API and dashboard listen on loopback only. For a remote machine use an SSH tunnel: `ssh -L 7878:127.0.0.1:7878 host`.
 

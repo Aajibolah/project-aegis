@@ -1,5 +1,11 @@
 # Changelog
 
+## 2026-12-05 22:40 WCAST
+
+- Added `scripts/install.sh` to install and remove the systemd service, in dry run by default.
+- Fixed the systemd unit: `ProtectSystem` gave the daemon a private mount namespace, which would hide other processes' writes.
+- Added a CI test that installs the service, checks it observes without acting, and removes it.
+
 ## 2026-12-05 22:30 WCAST
 
 - Added Linux rename and delete monitoring through a second fanotify group (kernel 5.17 or later).

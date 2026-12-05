@@ -30,6 +30,7 @@ jobs:
           mkdir out
           cp target/${{ matrix.target }}/release/aegisd* out/ && rm -f out/*.d out/*.pdb
           cp README.md LICENSE-APACHE LICENSE-MIT policy/default-rules.toml packaging/* out/
+          if [ "${{ runner.os }}" = Linux ]; then cp scripts/install.sh out/; fi
           tar -czf aegisd-${{ github.ref_name }}-${{ matrix.target }}.tar.gz -C out .
       - uses: actions/upload-artifact@v4
         with:

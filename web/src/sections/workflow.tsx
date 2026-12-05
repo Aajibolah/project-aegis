@@ -246,7 +246,7 @@ export function Workflow() {
         </div>
       </Card>
       <p className="mt-3 text-xs text-muted-foreground">
-        An illustration of the designed behaviour. Scores are hand-picked sample values, not measurements from a running daemon.
+        An illustration of the design. Scores are hand-picked sample values, and the preview does not yet block calls inline.
       </p>
     </div>
   )

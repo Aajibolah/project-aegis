@@ -1,0 +1,79 @@
+//! Linux support: fanotify for file writes, `/proc/net` sampling for outbound
+//! connections, pidfd signals and cgroup + nftables for containment.
+//!
+//! Known limits: renames and deletes are not observed, connections shorter than
+//! the sampling interval can be missed, and nothing is blocked inline yet.
+
+use std::{
+    fs,
+    path::{Path, PathBuf},
+};
+
+use aegis_core::ProcessKey;
+
+use crate::{procfs, EventSink, PlatformError};
+
+mod files;
+mod network;
+mod responder;
+
+pub use responder::LinuxResponder;
+
+pub(crate) struct ProcessInfo {
+    pub key: ProcessKey,
+    pub ppid: u32,
+    pub binary: PathBuf,
+}
+
+pub(crate) fn stat(pid: u32) -> Option<procfs::Stat> {
+    procfs::parse_stat(&fs::read_to_string(format!("/proc/{pid}/stat")).ok()?)
+}
+
+pub(crate) fn process_info(pid: u32) -> Option<ProcessInfo> {
+    let s = stat(pid)?;
+    let binary = fs::read_link(format!("/proc/{pid}/exe"))
+        .or_else(|_| {
+            fs::read_to_string(format!("/proc/{pid}/comm")).map(|c| PathBuf::from(c.trim()))
+        })
+        .ok()?;
+    Some(ProcessInfo {
+        key: ProcessKey {
+            pid,
+            start_time: s.start_time,
+        },
+        ppid: s.ppid,
+        binary,
+    })
+}
+
+pub(crate) fn now_ms() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_millis() as u64)
+}
+
+pub(crate) fn pids() -> impl Iterator<Item = u32> {
+    fs::read_dir("/proc")
+        .into_iter()
+        .flatten()
+        .filter_map(|e| e.ok()?.file_name().to_str()?.parse().ok())
+}
+
+pub fn start_sensors(watch: &[PathBuf], sink: EventSink) -> Result<Vec<String>, PlatformError> {
+    let watch: Vec<PathBuf> = watch
+        .iter()
+        .map(|p| {
+            p.canonicalize()
+                .map_err(|e| PlatformError::Failed(format!("cannot watch {}: {e}", p.display())))
+        })
+        .collect::<Result<_, _>>()?;
+    let mut started = Vec::new();
+    if !watch.is_empty() {
+        files::start(watch.clone(), sink.clone())?;
+        let list: Vec<&Path> = watch.iter().map(PathBuf::as_path).collect();
+        started.push(format!("fanotify file writes under {list:?}"));
+    }
+    network::start(sink)?;
+    started.push("outbound TCP sampling".into());
+    Ok(started)
+}

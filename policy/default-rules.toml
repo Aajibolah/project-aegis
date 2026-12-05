@@ -1,0 +1,18 @@
+# Project Aegis default policy.
+
+# Scores below this are benign and train the baseline.
+benign_below = 0.35
+# Containment tiers by score.
+tier1_at = 0.50
+tier2_at = 0.75
+tier3_at = 0.90
+
+# Anomalous events from the same process needed before containment.
+streak_threshold = 3
+# Samples each model learns before it may trigger anything.
+warmup_events = 2000
+# Per-process sliding window in milliseconds.
+window_ms = 10000
+
+# Executable names that are never contained.
+exempt_processes = ["systemd", "init", "sshd", "aegisd", "dbus-daemon", "journald", "systemd-journald"]

@@ -1,0 +1,19 @@
+[Unit]
+Description=Project Aegis security daemon
+After=network.target
+
+[Service]
+Type=simple
+User=root
+# Observes only. Add --enforce after a trial period in dry run.
+ExecStart=/usr/local/bin/aegisd daemon --watch /home --rules /etc/aegis/rules.toml
+Restart=always
+RestartSec=5s
+# fanotify, signalling other users' processes, reading their /proc entries,
+# nftables and cgroup membership.
+CapabilityBoundingSet=CAP_SYS_ADMIN CAP_NET_ADMIN CAP_SYS_PTRACE CAP_KILL CAP_DAC_READ_SEARCH CAP_DAC_OVERRIDE
+NoNewPrivileges=yes
+ProtectSystem=full
+
+[Install]
+WantedBy=multi-user.target

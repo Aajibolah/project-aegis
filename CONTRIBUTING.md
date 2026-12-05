@@ -14,7 +14,9 @@
 
 ## Before opening a pull request
 
-- Run `npm test` and `npm run build` in `web/`.
+- Run `npm test` and `npm run build` in `web/` and `dashboard/`.
+- Run `cargo fmt --all`, `cargo clippy --workspace --all-targets -- -D warnings` and `cargo test --workspace`.
+- Linux enforcement tests need root; run them only in a throwaway VM (see `.github/workflows/ci.yml`).
 - Add an entry to `CHANGELOG.md`.
 
 Contributions are accepted under the project's dual Apache-2.0 / MIT license.

@@ -1,0 +1,180 @@
+//! Real sensors and containment. Needs root, python3 and nft, so these are
+//! ignored by default and run in CI with:
+//! `sudo -E cargo test -p aegis-platform --test linux -- --ignored --test-threads=1`
+#![cfg(target_os = "linux")]
+
+use std::{
+    io::{BufRead, BufReader, Write},
+    net::TcpListener,
+    process::{Child, Command, Stdio},
+    sync::{mpsc, Arc},
+    time::{Duration, Instant},
+};
+
+use aegis_core::{EventKind, ProcessKey, SecurityEvent, ThreatTier};
+use aegis_platform::{procfs, start_sensors, system_responder, EventSink};
+
+struct Guard(Child);
+
+impl Drop for Guard {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+
+fn python(code: &str, args: &[&str]) -> Guard {
+    let child = Command::new("python3")
+        .arg("-c")
+        .arg(code)
+        .args(args)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .expect("python3");
+    Guard(child)
+}
+
+fn key(pid: u32) -> ProcessKey {
+    let text = std::fs::read_to_string(format!("/proc/{pid}/stat")).unwrap();
+    ProcessKey {
+        pid,
+        start_time: procfs::parse_stat(&text).unwrap().start_time,
+    }
+}
+
+fn state(pid: u32) -> char {
+    let text = std::fs::read_to_string(format!("/proc/{pid}/stat")).unwrap();
+    text[text.rfind(')').unwrap() + 2..].chars().next().unwrap()
+}
+
+fn wait_for(
+    events: &mpsc::Receiver<SecurityEvent>,
+    wanted: impl Fn(&SecurityEvent) -> bool,
+) -> SecurityEvent {
+    let deadline = Instant::now() + Duration::from_secs(10);
+    loop {
+        let left = deadline
+            .checked_duration_since(Instant::now())
+            .expect("no matching event within 10s");
+        let event = events
+            .recv_timeout(left)
+            .expect("no matching event within 10s");
+        if wanted(&event) {
+            return event;
+        }
+    }
+}
+
+#[test]
+#[ignore = "needs root"]
+fn sensors_report_writes_and_connections() {
+    let dir = tempfile::tempdir().unwrap();
+    let (tx, rx) = mpsc::sync_channel(4096);
+    start_sensors(
+        &[dir.path().to_path_buf()],
+        EventSink::new(tx, Arc::default()),
+    )
+    .unwrap();
+
+    let file = dir.path().join("secret.docx.locked");
+    let writer = python(
+        "import os,sys,time\nwith open(sys.argv[1],'wb') as f: f.write(os.urandom(65536))\ntime.sleep(20)",
+        &[file.to_str().unwrap()],
+    );
+    let event = wait_for(&rx, |e| e.process.pid == writer.0.id());
+    match event.kind {
+        EventKind::FileWrite {
+            entropy,
+            bytes,
+            ref path,
+        } => {
+            assert!(entropy > 7.9, "entropy {entropy}");
+            assert_eq!(bytes, 65536);
+            assert!(path.ends_with("secret.docx.locked"));
+        }
+        ref other => panic!("unexpected {other:?}"),
+    }
+
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let client = python(
+        "import socket,sys,time\ns=socket.create_connection(('127.0.0.1',int(sys.argv[1])))\ntime.sleep(20)",
+        &[&port.to_string()],
+    );
+    let _accepted = listener.accept().unwrap();
+    let event = wait_for(&rx, |e| e.process.pid == client.0.id());
+    assert!(matches!(event.kind, EventKind::NetConnect { port: p, .. } if p == port));
+}
+
+#[test]
+#[ignore = "needs root"]
+fn lockdown_suspends_the_tree_and_release_resumes_it() {
+    let parent = python(
+        "import subprocess,time\nc=subprocess.Popen(['sleep','30'])\nprint(c.pid,flush=True)\ntime.sleep(30)",
+        &[],
+    );
+    let mut parent = parent;
+    let mut line = String::new();
+    BufReader::new(parent.0.stdout.take().unwrap())
+        .read_line(&mut line)
+        .unwrap();
+    let child: u32 = line.trim().parse().unwrap();
+    let target = key(parent.0.id());
+    let responder = system_responder().unwrap();
+
+    let note = responder.contain(target, ThreatTier::Lockdown).unwrap();
+    std::thread::sleep(Duration::from_millis(200));
+    assert_eq!((state(target.pid), state(child)), ('T', 'T'), "{note}");
+
+    responder.release(target).unwrap();
+    std::thread::sleep(Duration::from_millis(200));
+    assert_ne!(state(target.pid), 'T');
+    assert_ne!(state(child), 'T');
+}
+
+#[test]
+#[ignore = "needs root, cgroup v2 and nft"]
+fn network_block_stops_new_connections_until_release() {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port().to_string();
+    let mut client = python(
+        "import socket,sys\nfor _ in sys.stdin:\n  try:\n    socket.create_connection(('127.0.0.1',int(sys.argv[1])),timeout=2).close(); print('ok',flush=True)\n  except OSError:\n    print('blocked',flush=True)",
+        &[&port],
+    );
+    let mut input = client.0.stdin.take().unwrap();
+    let mut output = BufReader::new(client.0.stdout.take().unwrap());
+    let mut attempt = || {
+        writeln!(input, "go").unwrap();
+        let mut line = String::new();
+        output.read_line(&mut line).unwrap();
+        line.trim().to_string()
+    };
+    assert_eq!(attempt(), "ok");
+    let target = key(client.0.id());
+    let responder = system_responder().unwrap();
+    responder
+        .contain(target, ThreatTier::TransportWrap)
+        .unwrap();
+    let during = attempt();
+    responder.release(target).unwrap();
+    assert_eq!(during, "blocked");
+    assert_eq!(attempt(), "ok");
+}
+
+#[test]
+#[ignore = "needs root"]
+fn refuses_itself_and_stale_identities() {
+    let responder = system_responder().unwrap();
+    assert!(responder
+        .contain(key(std::process::id()), ThreatTier::Lockdown)
+        .is_err());
+    let victim = python("import time\ntime.sleep(20)", &[]);
+    let mut stale = key(victim.0.id());
+    stale.start_time += 1;
+    assert!(responder.contain(stale, ThreatTier::Lockdown).is_err());
+    assert_ne!(state(victim.0.id()), 'T');
+    assert!(responder
+        .contain(key(victim.0.id()), ThreatTier::ShadowQuarantine)
+        .is_err());
+}

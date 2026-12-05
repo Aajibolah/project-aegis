@@ -11,30 +11,30 @@ import { Workflow } from "@/sections/workflow"
 const REPO = "https://github.com/Aajibolah/project-aegis"
 
 const tiers = [
-  { range: "0.50 – 0.74", name: "Shadow quarantine", color: "bg-tier1", body: "Writes are steered into a throwaway copy-on-write layer, so the real files stay as they were." },
-  { range: "0.75 – 0.89", name: "Transport wrap", color: "bg-tier2", body: "New outbound connections are redirected to a local proxy, cutting the line to a command server." },
-  { range: "0.90 – 1.00", name: "Lockdown", color: "bg-tier3", body: "The process tree is suspended. Optional file sealing uses a key wrapped by your own TPM or Secure Enclave." },
+  { range: "0.50 – 0.74", name: "Shadow quarantine", color: "bg-tier1", body: "Alerts you, or optionally blocks new connections. Copy-on-write quarantine is planned and not built yet." },
+  { range: "0.75 – 0.89", name: "Transport wrap", color: "bg-tier2", body: "New connections from the process tree are dropped, cutting off a command server. Existing ones are not touched." },
+  { range: "0.90 – 1.00", name: "Lockdown", color: "bg-tier3", body: "The process tree is suspended until you release it with a signed token." },
 ]
 
 const guardrails = [
   ["Three strikes", "One odd event never triggers containment. It takes a streak from the same process."],
   ["Poisoning gate", "Only low-scoring events update the baseline, which makes it harder for an attack to teach itself as normal."],
-  ["Protected paths", "System directories and lock files are never sealed."],
-  ["Dry run first", "Audit-only mode logs what Aegis would have done, without touching anything."],
+  ["Protected paths", "System directories and lock files can never be sealed, and core system processes are never contained."],
+  ["Dry run first", "Dry run is the default. It records what Aegis would have done without changing anything."],
   ["Signed unlock", "Releasing containment takes an Ed25519 signature from your operator key."],
 ]
 
 const roadmap = [
-  ["Phase 1", "Core and detectors", "Feature extraction, the anomaly engine and replayable tests. Runs on any OS."],
-  ["Phase 2", "Linux, observe only", "eBPF sensors in dry-run mode."],
-  ["Phase 3", "Linux enforcement", "Suspension and network containment first, then quarantine and sealing."],
-  ["Phase 4", "Windows and macOS", "Depends on driver signing and Apple's Endpoint Security entitlement."],
+  ["Done", "Core and detectors", "Feature extraction, the anomaly engine, replay, simulator and dashboard."],
+  ["Preview", "Linux", "File and network sensors, process suspension, connection blocking and signed unlock."],
+  ["Next", "Deeper Linux support", "eBPF inline blocking, rename and delete events, quarantine and TPM-backed keys."],
+  ["Later", "Windows and macOS", "Depends on driver signing and Apple's Endpoint Security entitlement."],
 ]
 
 const faq = [
-  ["Can I run it today?", "No. Aegis is at the design stage. The scope is public, and the daemon has not been written yet."],
-  ["Do you host anything?", "No. The daemon is designed to run and decide on your own machine. There is no Aegis cloud, account or telemetry endpoint."],
-  ["Who holds the keys?", "You do. Your operator signing key is generated at setup, and file keys are wrapped by hardware in your own machine."],
+  ["Can I run it today?", "As an early preview. Try simulate mode anywhere, or run it in dry run on Linux. It has not been proven against real malware, so do not rely on it for protection."],
+  ["Do you host anything?", "No. The daemon runs and decides on your own machine. There is no Aegis cloud, account or telemetry endpoint."],
+  ["Who holds the keys?", "You do. Keys are generated at setup. Move the secret halves off the protected machine."],
   ["Does it replace antivirus or EDR?", "No. It is meant as an extra containment layer for behaviour that looks like an attack in progress."],
 ]
 
@@ -72,7 +72,7 @@ export default function App() {
         <div className="mx-auto max-w-5xl px-5 pt-24 pb-20 sm:pt-32">
           <Reveal>
             <Badge variant="outline" className="gap-2 py-1">
-              <span className="size-1.5 rounded-full bg-tier1" /> Design stage · open source
+              <span className="size-1.5 rounded-full bg-tier1" /> Early preview · open source
             </Badge>
           </Reveal>
           <Reveal delay={60}>
@@ -80,7 +80,7 @@ export default function App() {
           </Reveal>
           <Reveal delay={120}>
             <p className="mt-6 max-w-2xl text-lg text-muted-foreground">
-              Project Aegis is a planned security daemon, written in Rust, that watches file, process and network activity, learns what normal looks like, and answers suspicious behaviour with graduated containment, entirely on your own machines.
+              Project Aegis is a security daemon, written in Rust, that watches file and network activity, learns what normal looks like, and answers suspicious behaviour with graduated containment, entirely on your own machines.
             </p>
           </Reveal>
           <Reveal delay={180} className="mt-8 flex flex-wrap gap-3">
@@ -125,11 +125,11 @@ export default function App() {
             <Card className="gap-4 px-6 sm:flex-row sm:items-start">
               <Server className="size-5 shrink-0 text-signal" />
               <div className="min-w-0 text-sm">
-                <p className="font-medium">The planned setup</p>
-                <pre className="mt-3 overflow-x-auto rounded-lg bg-background p-4 font-mono text-xs leading-6">{`aegisd init
-aegisd daemon --config /etc/aegis/config.toml --dry-run
-aegisd status`}</pre>
-                <p className="mt-3 text-muted-foreground">These commands come from the specification and do not work yet.</p>
+                <p className="font-medium">Try it with synthetic events</p>
+                <pre className="mt-3 overflow-x-auto rounded-lg bg-background p-4 font-mono text-xs leading-6">{`git clone ${REPO}
+cd project-aegis/dashboard && npm ci && npm run build
+cd .. && cargo run --release -- daemon --simulate`}</pre>
+                <p className="mt-3 text-muted-foreground">Needs Rust and Node. Simulate mode runs on any OS; live monitoring and enforcement are Linux only.</p>
               </div>
             </Card>
           </Reveal>

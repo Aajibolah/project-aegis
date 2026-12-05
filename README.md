@@ -1,40 +1,94 @@
 # Project Aegis
 
-An open-source, self-hosted security daemon, planned in Rust, that watches kernel telemetry for ransomware sweeps, credential theft and reverse-shell beacons, and answers with graduated containment.
+An open-source, self-hosted security daemon written in Rust. It watches file and network activity for ransomware-style sweeps and command-and-control beacons, learns what normal looks like, and answers with graduated containment. A React dashboard is built into the binary.
 
-> **Status: design stage.** The daemon has not been written. This repository currently holds the project scope and the landing page. Do not rely on it to protect anything.
+> **Early preview.** It is tested against synthetic behaviour, not real malware. Do not rely on it for protection, and try it in dry run first.
 
-## How it is meant to work
+## Try it (any OS, touches nothing)
 
-1. Kernel sensors capture file, process and network events.
-2. A per-process policy cache is checked first. A process that already has a policy is handled inline.
-3. Other events are turned into feature vectors and scored by streaming anomaly detectors.
-4. Three anomalous events from the same process trigger containment, with the tier chosen by score.
+Needs [Rust](https://rustup.rs) and Node 22.
 
-| Score | Response |
+```bash
+cd dashboard && npm ci && npm run build && cd ..
+cargo run --release -- daemon --simulate
+```
+
+Open the dashboard link it prints, then use the **Simulate** buttons.
+
+## Run it on Linux
+
+Needs root, kernel 5.8 or later recommended, cgroup v2 and `nft`.
+
+```bash
+cargo build --release
+sudo install target/release/aegisd /usr/local/bin/
+sudo aegisd init --keys-out /root/aegis-keys     # then move these keys off the machine
+sudo aegisd daemon --watch /home                 # dry run: observes only
+sudo aegisd daemon --watch /home --enforce       # after a trial period
+sudo aegisd dashboard                            # prints the dashboard link
+```
+
+A systemd unit is in [`packaging/`](packaging/); copy [`policy/default-rules.toml`](policy/default-rules.toml) to `/etc/aegis/rules.toml`.
+
+The API and dashboard listen on loopback only. For a remote machine use an SSH tunnel: `ssh -L 7878:127.0.0.1:7878 host`.
+
+## How it decides
+
+1. Each process has a sliding window of recent activity, turned into a file or network feature vector.
+2. Half-Space Trees and variance detectors score it from 0 to 1.
+3. Behaviour that is only unusual is capped below containment; it needs a concrete risk sign, such as repeated encrypted-looking writes or a regular beacon on an odd port.
+4. Three anomalous events from the same process trigger a response.
+5. Containment only ratchets up, and is released only with a signed token.
+
+| Score | Response with `--enforce` |
 |---|---|
 | below 0.35 | Benign; the baseline learns from it |
 | 0.35 to 0.49 | Observed only |
-| 0.50 to 0.74 | Tier 1: shadow quarantine |
-| 0.75 to 0.89 | Tier 2: transport wrap |
-| 0.90 and above | Tier 3: lockdown |
+| 0.50 to 0.74 | Tier 1: alert (or block new connections with `--tier1-block-network`) |
+| 0.75 to 0.89 | Tier 2: block new connections |
+| 0.90 and above | Tier 3: suspend the process tree |
+
+Each model first learns from 2,000 benign samples and contains nothing until then.
+
+## Releasing a contained process
+
+```bash
+aegisd status                                    # shows the machine id
+aegisd incidents
+# where the operator key is kept:
+aegisd sign-unlock --key operator.key --incident-id inc-… --machine-id … > token.json
+# on the protected machine:
+sudo aegisd emergency-unlock --incident-id inc-… --token token.json
+```
+
+The dashboard accepts the same token. Containment stays in place if the daemon stops.
+
+## Sealing files
+
+`aegisd seal FILE` encrypts a file to your recovery key and removes the original; `aegisd unseal FILE.aegis-lock --key recovery.key` restores it. Sealing is manual only: the daemon never encrypts anything by itself.
+
+## Known limits
+
+- Linux only for live monitoring and enforcement. Windows and macOS run simulate and replay.
+- Nothing is blocked inside the system call; containment follows detection by a short delay.
+- File renames and deletes are not observed, and processes that exit immediately are missed.
+- Connections shorter than the 250 ms sampling interval can be missed.
+- Connection blocking does not cut existing connections.
+- Tier 1 copy-on-write quarantine and TPM or Secure Enclave key storage are not built.
+- An attacker with root can disable the daemon.
 
 ## Hosting
 
-You host it yourself. The design has no Aegis cloud, account or telemetry endpoint.
+You host it yourself. There is no Aegis cloud, account or telemetry endpoint.
 
 ## Repository
 
 | Path | Contents |
 |---|---|
-| [`docs/SCOPE.md`](docs/SCOPE.md) | Scope, known problems in the first specification, phases, hosting and costs |
-| [`web/`](web/) | Landing page: React, Tailwind, shadcn/ui |
-
-```bash
-cd web
-npm ci
-npm run dev
-```
+| [`crates/`](crates/) | `core`, `ml`, `crypto`, `platform`, `daemon`, `cli` |
+| [`dashboard/`](dashboard/) | Local React dashboard, embedded in `aegisd` |
+| [`web/`](web/) | Public landing page |
+| [`docs/SCOPE.md`](docs/SCOPE.md) | Scope, problems found in the first specification, phases and costs |
 
 ## Contributing
 

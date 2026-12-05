@@ -2,6 +2,17 @@
 
 Based on the first engineering specification, reviewed before implementation. Effort figures are rough estimates for one experienced Rust systems developer, not commitments.
 
+## Implementation status
+
+| Phase | State |
+|---|---|
+| 0, 1 | Built. Section 3 items 1 to 7, 9 to 11 and 19 are addressed; item 8 is resolved by never sealing automatically |
+| 2 | Built with fanotify and `/proc` sampling instead of eBPF. The week-long soak on real machines has not been done |
+| 3a | Built: process suspension, blocking of new connections, signed unlock |
+| 3b, 4 | Not started |
+
+Items 12 to 18 remain open. Detection has been tested only on synthetic behaviour.
+
 ## 1. What is being built
 
 A privileged daemon (`aegisd`) that:

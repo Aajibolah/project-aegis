@@ -1,0 +1,416 @@
+//! Local HTTP API and the embedded dashboard.
+//!
+//! It listens on loopback only, requires a bearer token for everything under
+//! `/api`, and rejects foreign `Host` headers to block DNS rebinding.
+
+use std::{
+    sync::{
+        atomic::{AtomicU64, Ordering},
+        mpsc::SyncSender,
+        Arc, Mutex, MutexGuard,
+    },
+    time::Instant,
+};
+
+use aegis_core::{Model, SecurityEvent};
+use aegis_crypto::UnlockToken;
+use aegis_platform::simulate::{scenario, Scenario};
+use axum::{
+    body::Body,
+    extract::{Path, Query, Request, State},
+    http::{header, HeaderValue, StatusCode, Uri},
+    middleware::{self, Next},
+    response::{IntoResponse, Response},
+    routing::{get, post},
+    Json, Router,
+};
+use serde::Deserialize;
+use serde_json::json;
+
+use crate::engine::{Engine, UnlockError};
+
+#[derive(rust_embed::RustEmbed)]
+#[folder = "../../dashboard/dist"]
+struct Assets;
+
+pub struct Shared {
+    pub engine: Mutex<Engine>,
+    pub token: String,
+    pub dropped: Arc<AtomicU64>,
+    pub sensors: Vec<String>,
+    /// Present in simulate mode only; feeds synthetic attacks into the engine.
+    pub simulator: Option<SyncSender<SecurityEvent>>,
+    pub started: Instant,
+}
+
+impl Shared {
+    pub fn engine(&self) -> MutexGuard<'_, Engine> {
+        self.engine.lock().unwrap_or_else(|p| p.into_inner())
+    }
+}
+
+type App = Arc<Shared>;
+
+fn error(status: StatusCode, message: impl ToString) -> Response {
+    (status, Json(json!({ "error": message.to_string() }))).into_response()
+}
+
+fn local_host(host: &str) -> bool {
+    let name = if let Some(rest) = host.strip_prefix('[') {
+        rest.split(']').next().unwrap_or("")
+    } else {
+        host.rsplit_once(':').map_or(host, |(h, _)| h)
+    };
+    matches!(name, "localhost" | "127.0.0.1" | "::1")
+}
+
+fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
+    a.len() == b.len() && a.iter().zip(b).fold(0u8, |acc, (x, y)| acc | (x ^ y)) == 0
+}
+
+async fn guard_host(request: Request, next: Next) -> Response {
+    let allowed = request
+        .headers()
+        .get(header::HOST)
+        .and_then(|h| h.to_str().ok())
+        .is_some_and(local_host);
+    if !allowed {
+        return error(StatusCode::FORBIDDEN, "unexpected Host header");
+    }
+    let mut response = next.run(request).await;
+    let headers = response.headers_mut();
+    headers.insert(
+        header::CONTENT_SECURITY_POLICY,
+        HeaderValue::from_static("default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; frame-ancestors 'none'"),
+    );
+    headers.insert(
+        header::X_CONTENT_TYPE_OPTIONS,
+        HeaderValue::from_static("nosniff"),
+    );
+    headers.insert(
+        header::REFERRER_POLICY,
+        HeaderValue::from_static("no-referrer"),
+    );
+    response
+}
+
+async fn authorize(State(app): State<App>, request: Request, next: Next) -> Response {
+    let ok = request
+        .headers()
+        .get(header::AUTHORIZATION)
+        .and_then(|h| h.to_str().ok())
+        .and_then(|h| h.strip_prefix("Bearer "))
+        .is_some_and(|t| constant_time_eq(t.as_bytes(), app.token.as_bytes()));
+    if !ok {
+        return error(StatusCode::UNAUTHORIZED, "missing or wrong API token");
+    }
+    let mut response = next.run(request).await;
+    response
+        .headers_mut()
+        .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+    response
+}
+
+async fn status(State(app): State<App>) -> Response {
+    let engine = app.engine();
+    Json(json!({
+        "version": env!("CARGO_PKG_VERSION"),
+        "platform": std::env::consts::OS,
+        "machine_id": engine.machine_id(),
+        "mode": engine.mode(),
+        "simulated": app.simulator.is_some(),
+        "sensors": app.sensors,
+        "uptime_secs": app.started.elapsed().as_secs(),
+        "events_total": engine.events_total,
+        "events_dropped": app.dropped.load(Ordering::Relaxed),
+        "open_incidents": engine.incidents().iter().filter(|i| i.is_open()).count(),
+        "warmup": {
+            "filesystem": engine.warmup(Model::Filesystem),
+            "network": engine.warmup(Model::Network),
+        },
+        "rules": engine.rules(),
+    }))
+    .into_response()
+}
+
+async fn processes(State(app): State<App>) -> Response {
+    Json(app.engine().processes(50)).into_response()
+}
+
+async fn incidents(State(app): State<App>) -> Response {
+    Json(app.engine().incidents()).into_response()
+}
+
+#[derive(Deserialize)]
+struct After {
+    #[serde(default)]
+    after: u64,
+}
+
+async fn events(State(app): State<App>, Query(q): Query<After>) -> Response {
+    let mut records = app.engine().records_after(q.after);
+    if records.len() > 100 {
+        records.drain(..records.len() - 100);
+    }
+    Json(records).into_response()
+}
+
+async fn unlock(
+    State(app): State<App>,
+    Path(id): Path<String>,
+    Json(token): Json<UnlockToken>,
+) -> Response {
+    // The signed payload decides which incident is released; the path must agree.
+    let named: Option<String> = serde_json::from_str::<aegis_crypto::UnlockRequest>(&token.payload)
+        .ok()
+        .map(|r| r.incident_id);
+    if named.as_deref() != Some(id.as_str()) {
+        return error(
+            StatusCode::BAD_REQUEST,
+            "token was issued for a different incident",
+        );
+    }
+    match app.engine().unlock(&token, crate::unix_secs()) {
+        Ok(incident) => Json(incident).into_response(),
+        Err(e @ UnlockError::UnknownIncident) => error(StatusCode::NOT_FOUND, e),
+        Err(e @ UnlockError::Token(_)) => error(StatusCode::FORBIDDEN, e),
+        Err(e @ UnlockError::Release(_)) => error(StatusCode::CONFLICT, e),
+    }
+}
+
+async fn simulate(State(app): State<App>, Path(name): Path<String>) -> Response {
+    let Some(sender) = app.simulator.clone() else {
+        return error(
+            StatusCode::CONFLICT,
+            "the daemon is not running in simulate mode",
+        );
+    };
+    let Some(kind) = Scenario::parse(&name) else {
+        return error(StatusCode::NOT_FOUND, "unknown scenario");
+    };
+    tokio::spawn(async move {
+        let events = scenario(kind, 0);
+        let mut previous = 0;
+        for mut event in events {
+            let offset = event.timestamp_ms;
+            tokio::time::sleep(std::time::Duration::from_millis(offset - previous)).await;
+            previous = offset;
+            event.timestamp_ms = crate::unix_ms();
+            if sender.try_send(event).is_err() {
+                break;
+            }
+        }
+    });
+    (StatusCode::ACCEPTED, Json(json!({ "started": name }))).into_response()
+}
+
+async fn metrics(State(app): State<App>) -> Response {
+    let engine = app.engine();
+    let open = engine.incidents().iter().filter(|i| i.is_open()).count();
+    format!(
+        "# TYPE aegis_events_total counter\naegis_events_total {}\n\
+         # TYPE aegis_events_dropped_total counter\naegis_events_dropped_total {}\n\
+         # TYPE aegis_open_incidents gauge\naegis_open_incidents {open}\n",
+        engine.events_total,
+        app.dropped.load(Ordering::Relaxed),
+    )
+    .into_response()
+}
+
+async fn asset(uri: Uri) -> Response {
+    let path = uri.path().trim_start_matches('/');
+    let path = if path.is_empty() { "index.html" } else { path };
+    match Assets::get(path) {
+        Some(file) => {
+            let mime = mime_guess::from_path(path).first_or_octet_stream();
+            ([(header::CONTENT_TYPE, mime.as_ref())], Body::from(file.data.into_owned())).into_response()
+        }
+        None if path == "index.html" => (
+            [(header::CONTENT_TYPE, "text/plain; charset=utf-8")],
+            "The dashboard was not built into this binary. Run `npm ci && npm run build` in dashboard/, then rebuild aegisd.",
+        )
+            .into_response(),
+        None => error(StatusCode::NOT_FOUND, "not found"),
+    }
+}
+
+pub fn router(app: App) -> Router {
+    let api = Router::new()
+        .route("/status", get(status))
+        .route("/processes", get(processes))
+        .route("/incidents", get(incidents))
+        .route("/incidents/{id}/unlock", post(unlock))
+        .route("/events", get(events))
+        .route("/simulate/{scenario}", post(simulate))
+        .route("/metrics", get(metrics))
+        .fallback(|| async { error(StatusCode::NOT_FOUND, "not found") })
+        .layer(middleware::from_fn_with_state(app.clone(), authorize))
+        .with_state(app);
+    Router::new()
+        .nest("/api", api)
+        .fallback(asset)
+        .layer(middleware::from_fn(guard_host))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::engine::{
+        tests::{trained, Spy},
+        Mode,
+    };
+    use aegis_crypto::OperatorKeys;
+    use aegis_platform::simulate::scenario;
+    use tower::ServiceExt;
+
+    fn app() -> (App, OperatorKeys) {
+        let keys = OperatorKeys::generate();
+        let (mut engine, now) = trained(Mode::Enforce, Arc::<Spy>::default(), &keys, 4);
+        for e in scenario(Scenario::Ransomware, now + 1000) {
+            engine.handle(&e);
+        }
+        let shared = Shared {
+            engine: Mutex::new(engine),
+            token: "secret".into(),
+            dropped: Arc::default(),
+            sensors: vec![],
+            simulator: None,
+            started: Instant::now(),
+        };
+        (Arc::new(shared), keys)
+    }
+
+    async fn call(
+        app: &App,
+        method: &str,
+        path: &str,
+        host: &str,
+        auth: Option<&str>,
+        body: String,
+    ) -> (StatusCode, String) {
+        let mut b = Request::builder()
+            .method(method)
+            .uri(path)
+            .header("host", host)
+            .header("content-type", "application/json");
+        if let Some(t) = auth {
+            b = b.header("authorization", format!("Bearer {t}"));
+        }
+        let response = router(app.clone())
+            .oneshot(b.body(Body::from(body)).unwrap())
+            .await
+            .unwrap();
+        let status = response.status();
+        let bytes = axum::body::to_bytes(response.into_body(), 1 << 20)
+            .await
+            .unwrap();
+        (status, String::from_utf8_lossy(&bytes).into_owned())
+    }
+
+    #[tokio::test]
+    async fn requires_token_and_local_host() {
+        let (app, _) = app();
+        let ok = "127.0.0.1:7878";
+        assert_eq!(
+            call(&app, "GET", "/api/status", ok, None, String::new())
+                .await
+                .0,
+            StatusCode::UNAUTHORIZED
+        );
+        assert_eq!(
+            call(
+                &app,
+                "GET",
+                "/api/status",
+                ok,
+                Some("wrong!"),
+                String::new()
+            )
+            .await
+            .0,
+            StatusCode::UNAUTHORIZED
+        );
+        assert_eq!(
+            call(
+                &app,
+                "GET",
+                "/api/status",
+                "evil.example:7878",
+                Some("secret"),
+                String::new()
+            )
+            .await
+            .0,
+            StatusCode::FORBIDDEN
+        );
+        assert_eq!(
+            call(
+                &app,
+                "GET",
+                "/api/status",
+                ok,
+                Some("secret"),
+                String::new()
+            )
+            .await
+            .0,
+            StatusCode::OK
+        );
+        assert_eq!(
+            call(
+                &app,
+                "GET",
+                "/api/status",
+                "[::1]:7878",
+                Some("secret"),
+                String::new()
+            )
+            .await
+            .0,
+            StatusCode::OK
+        );
+        assert_eq!(
+            call(
+                &app,
+                "POST",
+                "/api/simulate/ransomware",
+                ok,
+                Some("secret"),
+                String::new()
+            )
+            .await
+            .0,
+            StatusCode::CONFLICT
+        );
+    }
+
+    #[tokio::test]
+    async fn unlock_over_http() {
+        let (app, keys) = app();
+        let id = app.engine().incidents()[0].id.clone();
+        let token = UnlockToken::issue(&keys.signing, &id, "host", crate::unix_secs(), 60);
+        let body = serde_json::to_string(&token).unwrap();
+        let host = "localhost:7878";
+        let wrong = call(
+            &app,
+            "POST",
+            "/api/incidents/inc-other/unlock",
+            host,
+            Some("secret"),
+            body.clone(),
+        )
+        .await;
+        assert_eq!(wrong.0, StatusCode::BAD_REQUEST);
+        let done = call(
+            &app,
+            "POST",
+            &format!("/api/incidents/{id}/unlock"),
+            host,
+            Some("secret"),
+            body,
+        )
+        .await;
+        assert_eq!(done.0, StatusCode::OK, "{}", done.1);
+        assert!(done.1.contains("released"));
+    }
+}

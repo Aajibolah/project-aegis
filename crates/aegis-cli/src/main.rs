@@ -1,0 +1,368 @@
+//! `aegisd`: the Project Aegis command line.
+
+use std::{
+    fs,
+    io::{BufRead, BufReader},
+    net::SocketAddr,
+    path::{Path, PathBuf},
+    sync::Arc,
+};
+
+use aegis_core::{is_protected_path, Rules, SecurityEvent};
+use aegis_crypto::{seal, OperatorKeys, RecoveryKeys, UnlockToken};
+use aegis_daemon::{
+    engine::{Engine, EngineConfig},
+    run::{run, Options},
+    unix_secs, Mode, StateDir,
+};
+use aegis_ml::Detector;
+use aegis_platform::simulate::SimulatedResponder;
+use anyhow::{bail, Context, Result};
+use clap::{Args, Parser, Subcommand};
+use serde_json::Value;
+
+const DEFAULT_LISTEN: &str = "127.0.0.1:7878";
+
+#[derive(Parser)]
+#[command(
+    name = "aegisd",
+    version,
+    about = "Project Aegis adaptive defense daemon"
+)]
+struct Cli {
+    /// Where identity, keys and saved state live.
+    #[arg(long, global = true, env = "AEGIS_STATE_DIR")]
+    state_dir: Option<PathBuf>,
+    #[command(subcommand)]
+    command: Command,
+}
+
+#[derive(Args)]
+struct Server {
+    /// Address of the running daemon.
+    #[arg(long, default_value = DEFAULT_LISTEN)]
+    listen: SocketAddr,
+}
+
+#[derive(Subcommand)]
+enum Command {
+    /// Create machine identity, API token and operator keys.
+    Init {
+        /// Where to write the secret keys. Move them off this machine afterwards.
+        #[arg(long)]
+        keys_out: Option<PathBuf>,
+    },
+    /// Run the daemon. It observes only unless --enforce is given.
+    Daemon {
+        /// Log decisions without changing anything (the default).
+        #[arg(long, conflicts_with = "enforce")]
+        dry_run: bool,
+        /// Apply containment. Linux only, needs root.
+        #[arg(long)]
+        enforce: bool,
+        /// Use synthetic events; touches nothing on this system.
+        #[arg(long)]
+        simulate: bool,
+        /// Directory to monitor for file writes (repeatable).
+        #[arg(long)]
+        watch: Vec<PathBuf>,
+        /// Rules file (see policy/default-rules.toml).
+        #[arg(long)]
+        rules: Option<PathBuf>,
+        /// Block new connections at tier 1 instead of only alerting.
+        #[arg(long)]
+        tier1_block_network: bool,
+        #[arg(long, default_value = DEFAULT_LISTEN)]
+        listen: SocketAddr,
+    },
+    /// Show the running daemon's status.
+    Status(Server),
+    /// List incidents from the running daemon.
+    Incidents(Server),
+    /// Print the dashboard address, including the access token.
+    Dashboard(Server),
+    /// Create a signed unlock token (run where the operator key is kept).
+    SignUnlock {
+        /// The operator.key file.
+        #[arg(long)]
+        key: PathBuf,
+        #[arg(long)]
+        incident_id: String,
+        /// Machine id of the protected host, shown by `aegisd status`.
+        #[arg(long)]
+        machine_id: String,
+        /// Lifetime in seconds (at most 3600).
+        #[arg(long, default_value_t = 600)]
+        ttl: u64,
+    },
+    /// Check a token against this machine without using it.
+    VerifyToken {
+        #[arg(long)]
+        token: PathBuf,
+    },
+    /// Release a contained incident with a signed token.
+    EmergencyUnlock {
+        #[arg(long)]
+        incident_id: String,
+        #[arg(long)]
+        token: PathBuf,
+        #[command(flatten)]
+        server: Server,
+    },
+    /// Encrypt a file to the recovery key. The original is removed.
+    Seal {
+        file: PathBuf,
+        /// The recovery.pub file (defaults to the one in the state directory).
+        #[arg(long)]
+        recipient: Option<PathBuf>,
+    },
+    /// Restore a sealed file.
+    Unseal {
+        file: PathBuf,
+        /// The recovery.key file.
+        #[arg(long)]
+        key: PathBuf,
+    },
+    /// Score recorded events (one JSON SecurityEvent per line) offline.
+    Replay {
+        file: PathBuf,
+        #[arg(long)]
+        rules: Option<PathBuf>,
+        /// Seed for the detector, for repeatable results.
+        #[arg(long, default_value_t = 1)]
+        seed: u64,
+    },
+}
+
+fn load_rules(path: Option<&Path>) -> Result<Rules> {
+    match path {
+        Some(p) => {
+            let text =
+                fs::read_to_string(p).with_context(|| format!("cannot read {}", p.display()))?;
+            Ok(Rules::from_toml(&text)?)
+        }
+        None => Ok(Rules::default()),
+    }
+}
+
+fn api(
+    state: &StateDir,
+    server: &Server,
+    method: &str,
+    path: &str,
+    body: Option<&UnlockToken>,
+) -> Result<Value> {
+    let token = state.read_text("api.token")?;
+    let request = ureq::request(method, &format!("http://{}{path}", server.listen))
+        .timeout(std::time::Duration::from_secs(10))
+        .set("Authorization", &format!("Bearer {token}"));
+    let response = match body {
+        Some(b) => request.send_json(b),
+        None => request.call(),
+    };
+    match response {
+        Ok(r) => Ok(r.into_json()?),
+        Err(ureq::Error::Status(code, r)) => {
+            let message = r
+                .into_json::<Value>()
+                .ok()
+                .and_then(|v| v["error"].as_str().map(String::from));
+            bail!(
+                "daemon refused the request ({code}): {}",
+                message.unwrap_or_default()
+            )
+        }
+        Err(e) => bail!("cannot reach the daemon at {}: {e}", server.listen),
+    }
+}
+
+fn read_token(path: &Path) -> Result<UnlockToken> {
+    let text =
+        fs::read_to_string(path).with_context(|| format!("cannot read {}", path.display()))?;
+    serde_json::from_str(&text).context("not an Aegis unlock token")
+}
+
+fn replay(file: &Path, rules: Rules, seed: u64) -> Result<()> {
+    let config = EngineConfig {
+        rules,
+        mode: Mode::DryRun,
+        tier1_blocks_network: false,
+        machine_id: "replay".into(),
+        operator_key: OperatorKeys::generate().signing.verifying_key(),
+    };
+    let mut engine = Engine::new(config, Detector::new(seed), Arc::new(SimulatedResponder));
+    let reader = BufReader::new(
+        fs::File::open(file).with_context(|| format!("cannot open {}", file.display()))?,
+    );
+    for (number, line) in reader.lines().enumerate() {
+        let line = line?;
+        if line.trim().is_empty() {
+            continue;
+        }
+        let event: SecurityEvent =
+            serde_json::from_str(&line).with_context(|| format!("line {}", number + 1))?;
+        engine.handle(&event);
+    }
+    println!(
+        "{} events, {} incident(s)",
+        engine.events_total,
+        engine.incidents().len()
+    );
+    for i in engine.incidents() {
+        println!(
+            "{}  pid {}  {:?}  score {:.2}  {}",
+            i.id,
+            i.process.pid,
+            i.tier,
+            i.score,
+            i.binary.display()
+        );
+    }
+    Ok(())
+}
+
+#[tokio::main]
+async fn main() -> Result<()> {
+    tracing_subscriber::fmt()
+        .with_env_filter(
+            tracing_subscriber::EnvFilter::try_from_default_env().unwrap_or_else(|_| "info".into()),
+        )
+        .with_writer(std::io::stderr)
+        .init();
+    let cli = Cli::parse();
+    let explicit = cli.state_dir.is_some();
+    let state = StateDir(cli.state_dir.unwrap_or_else(StateDir::default_path));
+
+    match cli.command {
+        Command::Init { keys_out } => {
+            let keys = keys_out.unwrap_or_else(|| state.file("operator-keys"));
+            state.initialize(&keys)?;
+            println!("Initialized {}", state.0.display());
+            println!("Secret keys: {}", keys.display());
+            println!("Move operator.key and recovery.key to a safe place off this machine.");
+        }
+        Command::Daemon {
+            dry_run: _,
+            enforce,
+            simulate,
+            watch,
+            rules,
+            tier1_block_network,
+            listen,
+        } => {
+            // A demo needs no setup: it keeps throwaway state in the temp directory.
+            let state = if simulate && !explicit {
+                let demo = StateDir(
+                    std::env::temp_dir().join(format!("aegis-demo-{}", std::process::id())),
+                );
+                demo.initialize(&demo.file("operator-keys"))?;
+                let token = demo.read_text("api.token")?;
+                eprintln!("\nDemo state: {}", demo.0.display());
+                eprintln!(
+                    "Operator key: {}",
+                    demo.file("operator-keys").join("operator.key").display()
+                );
+                eprintln!("Dashboard: http://{listen}/#token={token}\n");
+                demo
+            } else {
+                state
+            };
+            if !simulate && watch.is_empty() {
+                tracing::warn!(
+                    "no --watch directory given; only network activity will be monitored"
+                );
+            }
+            let mode = if enforce { Mode::Enforce } else { Mode::DryRun };
+            run(Options {
+                state,
+                rules: load_rules(rules.as_deref())?,
+                mode,
+                tier1_blocks_network: tier1_block_network,
+                simulate,
+                watch,
+                listen,
+            })
+            .await?;
+        }
+        Command::Status(server) => {
+            println!(
+                "{}",
+                serde_json::to_string_pretty(&api(&state, &server, "GET", "/api/status", None)?)?
+            )
+        }
+        Command::Incidents(server) => {
+            println!(
+                "{}",
+                serde_json::to_string_pretty(&api(
+                    &state,
+                    &server,
+                    "GET",
+                    "/api/incidents",
+                    None
+                )?)?
+            )
+        }
+        Command::Dashboard(server) => println!(
+            "http://{}/#token={}",
+            server.listen,
+            state.read_text("api.token")?
+        ),
+        Command::SignUnlock {
+            key,
+            incident_id,
+            machine_id,
+            ttl,
+        } => {
+            let keys = OperatorKeys::load(&key)?;
+            let token =
+                UnlockToken::issue(&keys.signing, &incident_id, &machine_id, unix_secs(), ttl);
+            println!("{}", serde_json::to_string(&token)?);
+        }
+        Command::VerifyToken { token } => {
+            let public = OperatorKeys::load_public(&state.file("operator.pub"))?;
+            let request = read_token(&token)?.verify(
+                &public,
+                &state.read_text("machine.id")?,
+                unix_secs(),
+            )?;
+            println!(
+                "valid for incident {}, expires in {}s",
+                request.incident_id,
+                request.expires_at.saturating_sub(unix_secs())
+            );
+        }
+        Command::EmergencyUnlock {
+            incident_id,
+            token,
+            server,
+        } => {
+            if !incident_id
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || c == '-')
+            {
+                bail!("invalid incident id");
+            }
+            let path = format!("/api/incidents/{incident_id}/unlock");
+            api(&state, &server, "POST", &path, Some(&read_token(&token)?))?;
+            println!("{incident_id} released");
+        }
+        Command::Seal { file, recipient } => {
+            let recipient = RecoveryKeys::load_public(
+                &recipient.unwrap_or_else(|| state.file("recovery.pub")),
+            )?;
+            let own = state.0.canonicalize().ok();
+            let sealed = seal::seal(&file, &recipient, |p| {
+                is_protected_path(p) || own.as_ref().is_some_and(|d| p.starts_with(d))
+            })?;
+            println!("sealed to {}", sealed.display());
+        }
+        Command::Unseal { file, key } => {
+            let keys = RecoveryKeys::load(&key)?;
+            println!("restored {}", seal::unseal(&file, &keys.secret)?.display());
+        }
+        Command::Replay { file, rules, seed } => {
+            replay(&file, load_rules(rules.as_deref())?, seed)?
+        }
+    }
+    Ok(())
+}

@@ -1,5 +1,9 @@
 # Changelog
 
+## 2026-12-05 22:50 WCAST
+
+- Fixed the installer: changing the watch list on reinstall would have switched enforcement on. Added install tests for it.
+
 ## 2026-12-05 22:40 WCAST
 
 - Added `scripts/install.sh` to install and remove the systemd service, in dry run by default.

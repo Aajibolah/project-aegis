@@ -41,7 +41,10 @@ pub struct FeatureVector {
 struct FsEntry {
     at: u64,
     entropy: Option<f32>,
+    /// A delete, or a write or rename that leaves an odd extension.
     destructive: bool,
+    /// Only the odd-extension kind. Deleting alone is everyday work.
+    mutated: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -57,22 +60,23 @@ pub struct ProcessWindow {
     net: VecDeque<NetEntry>,
 }
 
+const COMMON_EXTENSIONS: &[&str] = &[
+    "txt", "md", "log", "json", "toml", "yaml", "yml", "xml", "html", "css", "js", "ts", "tsx",
+    "rs", "c", "h", "cpp", "py", "go", "java", "o", "d", "rlib", "rmeta", "so", "a", "bin", "lock",
+    "tmp", "swp", "bak", "pdf", "doc", "docx", "xls", "xlsx", "ppt", "pptx", "odt", "csv", "png",
+    "jpg", "jpeg", "gif", "svg", "webp", "mp3", "mp4", "zip", "gz", "xz", "zst", "bz2", "tar",
+    "7z", "deb", "rpm", "db", "sqlite", "conf", "ini", "sh", "map", "woff2", "wasm", "pyc",
+    "class", "jar", "pack", "idx",
+];
+
 fn odd_extension(path: &Path) -> bool {
-    const COMMON: &[&str] = &[
-        "txt", "md", "log", "json", "toml", "yaml", "yml", "xml", "html", "css", "js", "ts", "tsx",
-        "rs", "c", "h", "cpp", "py", "go", "java", "o", "d", "rlib", "rmeta", "so", "a", "bin",
-        "lock", "tmp", "swp", "bak", "pdf", "doc", "docx", "xls", "xlsx", "ppt", "pptx", "odt",
-        "csv", "png", "jpg", "jpeg", "gif", "svg", "webp", "mp3", "mp4", "zip", "gz", "xz", "zst",
-        "bz2", "tar", "7z", "deb", "rpm", "db", "sqlite", "conf", "ini", "sh", "map", "woff2",
-        "wasm", "pyc", "class", "jar", "pack", "idx",
-    ];
     // "report.docx.locked": a known document extension followed by an unknown one.
     let Some(ext) = path.extension().and_then(|e| e.to_str()) else {
         return false;
     };
     // Numeric suffixes are versions or rotations, such as "lib.so.6".
     if ext.bytes().all(|b| b.is_ascii_digit())
-        || COMMON.contains(&ext.to_ascii_lowercase().as_str())
+        || COMMON_EXTENSIONS.contains(&ext.to_ascii_lowercase().as_str())
     {
         return false;
     }
@@ -80,7 +84,39 @@ fn odd_extension(path: &Path) -> bool {
         .map(Path::new)
         .and_then(|s| s.extension())
         .and_then(|e| e.to_str())
-        .is_some_and(|inner| COMMON.contains(&inner.to_ascii_lowercase().as_str()))
+        .is_some_and(|inner| COMMON_EXTENSIONS.contains(&inner.to_ascii_lowercase().as_str()))
+}
+
+fn extension_in(path: &Path, list: &[&str]) -> bool {
+    path.extension()
+        .and_then(|e| e.to_str())
+        .is_some_and(|e| list.contains(&e.to_ascii_lowercase().as_str()))
+}
+
+/// A rename that makes a user document unrecognisable, such as "a.docx" to
+/// "a.locked", or that appends an unknown extension.
+fn odd_rename(from: &Path, to: &Path) -> bool {
+    const DOCUMENTS: &[&str] = &[
+        "txt", "pdf", "doc", "docx", "xls", "xlsx", "ppt", "pptx", "odt", "csv", "png", "jpg",
+        "jpeg", "gif", "svg", "mp3", "mp4",
+    ];
+    // Names that programs routinely give to saved copies and partial files.
+    const WORKING: &[&str] = &[
+        "orig",
+        "old",
+        "new",
+        "part",
+        "partial",
+        "crdownload",
+        "temp",
+    ];
+    let unknown = to
+        .extension()
+        .and_then(|e| e.to_str())
+        .is_some_and(|e| !e.bytes().all(|b| b.is_ascii_digit()))
+        && !extension_in(to, COMMON_EXTENSIONS)
+        && !extension_in(to, WORKING);
+    odd_extension(to) && !extension_in(to, WORKING) || unknown && extension_in(from, DOCUMENTS)
 }
 
 fn common_port(port: u16) -> bool {
@@ -135,20 +171,29 @@ impl ProcessWindow {
         let now = event.timestamp_ms;
         let cutoff = now.saturating_sub(window_ms);
         match &event.kind {
-            EventKind::FileWrite { path, entropy, .. } => self.push_fs(FsEntry {
-                at: now,
-                entropy: Some(*entropy),
-                destructive: odd_extension(path),
-            }),
-            EventKind::FileRename { to, .. } => self.push_fs(FsEntry {
-                at: now,
-                entropy: None,
-                destructive: odd_extension(to),
-            }),
+            EventKind::FileWrite { path, entropy, .. } => {
+                let odd = odd_extension(path);
+                self.push_fs(FsEntry {
+                    at: now,
+                    entropy: Some(*entropy),
+                    destructive: odd,
+                    mutated: odd,
+                });
+            }
+            EventKind::FileRename { from, to } => {
+                let odd = odd_rename(from, to);
+                self.push_fs(FsEntry {
+                    at: now,
+                    entropy: None,
+                    destructive: odd,
+                    mutated: odd,
+                });
+            }
             EventKind::FileDelete { .. } => self.push_fs(FsEntry {
                 at: now,
                 entropy: None,
                 destructive: true,
+                mutated: false,
             }),
             EventKind::NetConnect { addr, port } => {
                 if self.net.len() == MAX_ENTRIES {
@@ -192,8 +237,11 @@ impl ProcessWindow {
             high as f64 / w,
             destructive as f64 / n,
         ];
-        // Several encrypted-looking writes, or repeated destructive operations.
-        let risky = (high >= 3 && values[2] >= 0.5) || (destructive >= 3 && values[3] >= 0.3);
+        // Several encrypted-looking writes, or repeated extension changes.
+        // Deletes raise the score but are never a risk indicator by themselves,
+        // so cleaning a build directory cannot get a process contained.
+        let mutated = self.fs.iter().filter(|e| e.mutated).count();
+        let risky = (high >= 3 && values[2] >= 0.5) || (mutated >= 3 && mutated as f64 / n >= 0.3);
         FeatureVector {
             model: Model::Filesystem,
             values,
@@ -255,6 +303,42 @@ mod tests {
         assert!(!odd_extension(Path::new("a/archive.tar.gz")));
         assert!(!odd_extension(Path::new("a/main.rs")));
         assert!(!odd_extension(Path::new("a/lib.so.6")));
+    }
+
+    #[test]
+    fn renames_that_disguise_documents() {
+        let odd = |a: &str, b: &str| odd_rename(Path::new(a), Path::new(b));
+        assert!(odd("a.docx", "a.docx.locked"));
+        assert!(odd("a.pdf", "x81f.crypt"));
+        assert!(!odd("a.txt.tmp", "a.txt"));
+        assert!(!odd("a.txt", "a.txt.orig"));
+        assert!(!odd("a.zip.part", "a.zip"));
+        assert!(!odd("app.log", "app.log.1"));
+        assert!(!odd("main.rs", "lib.rs"));
+    }
+
+    #[test]
+    fn bulk_deletes_alone_are_not_risky() {
+        let mut w = ProcessWindow::default();
+        for i in 0..50 {
+            let path = format!("target/f{i}.o").into();
+            let v = w.observe(&event(i * 10, EventKind::FileDelete { path }), 10_000);
+            assert!(!v.risky);
+        }
+    }
+
+    #[test]
+    fn rename_sweep_is_risky() {
+        let mut w = ProcessWindow::default();
+        let mut risky = false;
+        for i in 0..3 {
+            let kind = EventKind::FileRename {
+                from: format!("f{i}.docx").into(),
+                to: format!("f{i}.docx.locked").into(),
+            };
+            risky = w.observe(&event(i * 10, kind), 10_000).risky;
+        }
+        assert!(risky);
     }
 
     #[test]

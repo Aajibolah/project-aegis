@@ -1,4 +1,4 @@
-import { ArrowDown, BookOpen, GitFork, Server } from "lucide-react"
+import { ArrowDown, BookOpen, Download, GitFork, Server } from "lucide-react"
 import type { ReactNode } from "react"
 import { Reveal } from "@/components/reveal"
 import { Accordion, AccordionContent, AccordionItem, AccordionTrigger } from "@/components/ui/accordion"
@@ -25,9 +25,9 @@ const guardrails = [
 ]
 
 const roadmap = [
-  ["Done", "Core and detectors", "Feature extraction, the anomaly engine, replay, simulator and dashboard."],
-  ["Preview", "Linux", "File and network sensors, process suspension, connection blocking and signed unlock."],
-  ["Next", "Deeper Linux support", "eBPF inline blocking, rename and delete events, quarantine and TPM-backed keys."],
+  ["Done", "Preview", "Anomaly engine, dashboard, and on Linux: write, rename, delete and network monitoring with suspension, signed unlock and a one-script service install."],
+  ["Next", "Quiet watching", "Week-long watch-only runs on real machines, then fixes for false alarms."],
+  ["Then", "Proven and deeper", "Tuning, tests against realistic attacks, eBPF inline blocking, quarantine and TPM-backed keys."],
   ["Later", "Windows and macOS", "Depends on driver signing and Apple's Endpoint Security entitlement."],
 ]
 
@@ -85,7 +85,8 @@ export default function App() {
           </Reveal>
           <Reveal delay={180} className="mt-8 flex flex-wrap gap-3">
             <Button asChild size="lg"><a href="#workflow">See how it works <ArrowDown /></a></Button>
-            <Button asChild size="lg" variant="outline"><a href={`${REPO}/blob/main/docs/SCOPE.md`}><BookOpen /> Read the scope</a></Button>
+            <Button asChild size="lg" variant="outline"><a href={`${REPO}/releases`}><Download /> Download preview</a></Button>
+            <Button asChild size="lg" variant="ghost"><a href={`${REPO}/blob/main/docs/SCOPE.md`}><BookOpen /> Read the scope</a></Button>
           </Reveal>
         </div>
 

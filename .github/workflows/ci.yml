@@ -56,3 +56,5 @@ jobs:
         run: sudo env "PATH=$PATH" "HOME=$HOME" cargo test -p aegis-platform --test linux --locked -- --ignored --test-threads=1
       - name: End to end with the enforcing daemon
         run: sudo bash scripts/linux-e2e.sh target/debug/aegisd
+      - name: Install, observe and uninstall the service
+        run: sudo bash scripts/install-test.sh target/debug/aegisd

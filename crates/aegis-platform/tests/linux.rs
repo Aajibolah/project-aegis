@@ -108,6 +108,53 @@ fn sensors_report_writes_and_connections() {
 }
 
 #[test]
+#[ignore = "needs root and Linux 5.17"]
+fn sensors_report_renames_and_deletes() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().canonicalize().unwrap();
+    std::fs::write(root.join("report.docx"), "text").unwrap();
+    let (tx, rx) = mpsc::sync_channel(4096);
+    let started = start_sensors(
+        std::slice::from_ref(&root),
+        EventSink::new(tx, Arc::default()),
+    )
+    .unwrap();
+    assert!(
+        started.iter().any(|s| s == "fanotify renames and deletes"),
+        "{started:?}"
+    );
+
+    let actor = python(
+        "import os,sys,time
+os.chdir(sys.argv[1])
+os.rename('report.docx','report.docx.locked')
+os.remove('report.docx.locked')
+time.sleep(20)",
+        &[root.to_str().unwrap()],
+    );
+    let pid = actor.0.id();
+    let renamed = wait_for(&rx, |e| {
+        e.process.pid == pid && matches!(e.kind, EventKind::FileRename { .. })
+    });
+    assert_eq!(
+        renamed.kind,
+        EventKind::FileRename {
+            from: root.join("report.docx"),
+            to: root.join("report.docx.locked"),
+        }
+    );
+    let deleted = wait_for(&rx, |e| {
+        e.process.pid == pid && matches!(e.kind, EventKind::FileDelete { .. })
+    });
+    assert_eq!(
+        deleted.kind,
+        EventKind::FileDelete {
+            path: root.join("report.docx.locked"),
+        }
+    );
+}
+
+#[test]
 #[ignore = "needs root"]
 fn lockdown_suspends_the_tree_and_release_resumes_it() {
     let parent = python(

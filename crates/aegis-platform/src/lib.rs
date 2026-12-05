@@ -8,6 +8,7 @@ use std::{path::PathBuf, sync::mpsc::SyncSender, sync::Arc};
 
 use aegis_core::{ProcessKey, SecurityEvent, ThreatTier};
 
+pub mod dirents;
 pub mod procfs;
 pub mod simulate;
 

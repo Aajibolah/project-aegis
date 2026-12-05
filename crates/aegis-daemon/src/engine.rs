@@ -497,6 +497,14 @@ pub(crate) mod tests {
             let spike = play(&mut engine, Scenario::Spike, now + 60_000);
             assert_eq!(spike[0].tier, ThreatTier::Clean);
             assert_eq!(engine.incidents().len(), 2, "seed {seed}");
+
+            let renamer = play(&mut engine, Scenario::Renamer, now + 120_000);
+            assert_eq!(
+                renamer.last().unwrap().tier,
+                ThreatTier::Lockdown,
+                "seed {seed}: {:?}",
+                renamer.last()
+            );
         }
     }
 

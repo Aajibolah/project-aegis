@@ -83,7 +83,8 @@ if [ ${#watch[@]} -gt 0 ] || [ ! -f "$conf/aegisd.env" ]; then
   opts=""
   for dir in "${watch[@]}"; do opts+="${opts:+ }--watch $dir"; done
   # Keep enforcement on if the operator had already enabled it.
-  if grep -qs -- '--enforce' "$conf/aegisd.env"; then opts+=" --enforce"; fi
+  # Only the settings line counts: the comment above it also names the flag.
+  if grep -qs '^AEGIS_OPTS=.*--enforce' "$conf/aegisd.env"; then opts+=" --enforce"; fi
   printf '# Add --enforce after a trial period in dry run.\nAEGIS_OPTS="%s"\n' "$opts" >"$conf/aegisd.env"
 fi
 

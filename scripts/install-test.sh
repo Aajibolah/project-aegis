@@ -20,7 +20,16 @@ fail() { echo "FAIL: $*" >&2; journalctl -u aegisd.service -n 50 --no-pager >&2 
 "$scripts/install.sh" --binary "$bin" --watch "$data" --keys-out "$keys"
 systemctl is-active --quiet aegisd || fail "service is not active"
 test -s "$keys/operator.key" || fail "no operator key"
-grep -q -- '--enforce' /etc/aegis/aegisd.env && fail "a new install must not enforce"
+enforcing() { grep -q '^AEGIS_OPTS=.*--enforce' /etc/aegis/aegisd.env; }
+enforcing && fail "a new install must not enforce"
+"$scripts/install.sh" --binary "$bin" --watch "$data" --keys-out "$keys" >/dev/null
+enforcing && fail "changing the watch list switched enforcement on"
+# An operator's choice to enforce survives a new watch list.
+sed -i 's/^\(AEGIS_OPTS=".*\)"$/ --enforce"/' /etc/aegis/aegisd.env
+"$scripts/install.sh" --binary "$bin" --watch "$data" --keys-out "$keys" >/dev/null
+enforcing || fail "changing the watch list switched enforcement off"
+sed -i 's/ --enforce"$/"/' /etc/aegis/aegisd.env
+systemctl restart aegisd
 
 # Installing again keeps identity and settings.
 id=$(cat /var/lib/aegis/machine.id)

@@ -1,0 +1,116 @@
+@import "tailwindcss";
+
+@custom-variant dark (&:is(.dark *));
+
+:root {
+  --background: oklch(0.145 0.006 255);
+  --foreground: oklch(0.96 0.003 255);
+  --card: oklch(0.182 0.008 255);
+  --card-foreground: var(--foreground);
+  --primary: oklch(0.96 0.003 255);
+  --primary-foreground: oklch(0.17 0.008 255);
+  --secondary: oklch(0.25 0.009 255);
+  --secondary-foreground: var(--foreground);
+  --muted: oklch(0.23 0.008 255);
+  --muted-foreground: oklch(0.72 0.012 255);
+  --accent: oklch(0.26 0.01 255);
+  --accent-foreground: var(--foreground);
+  --destructive: oklch(0.65 0.2 25);
+  --border: oklch(1 0 0 / 9%);
+  --input: oklch(1 0 0 / 14%);
+  --ring: oklch(0.82 0.13 165);
+  --signal: oklch(0.84 0.13 165);
+  --tier1: oklch(0.84 0.14 90);
+  --tier2: oklch(0.74 0.16 52);
+  --tier3: oklch(0.67 0.2 25);
+
+  /* Easing curves: strong ease-out for entrances, ease-in-out for on-screen movement. */
+  --ease-out-strong: cubic-bezier(0.23, 1, 0.32, 1);
+  --ease-in-out-strong: cubic-bezier(0.77, 0, 0.175, 1);
+}
+
+@theme inline {
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-card: var(--card);
+  --color-card-foreground: var(--card-foreground);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-secondary: var(--secondary);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-accent: var(--accent);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-destructive: var(--destructive);
+  --color-border: var(--border);
+  --color-input: var(--input);
+  --color-ring: var(--ring);
+  --color-signal: var(--signal);
+  --color-tier1: var(--tier1);
+  --color-tier2: var(--tier2);
+  --color-tier3: var(--tier3);
+  --font-sans: "Geist Variable", ui-sans-serif, system-ui, sans-serif;
+  --font-mono: "Geist Mono Variable", ui-monospace, monospace;
+  --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
+  --ease-in-out: cubic-bezier(0.77, 0, 0.175, 1);
+  --animate-accordion-down: accordion-down 220ms cubic-bezier(0.23, 1, 0.32, 1);
+  --animate-accordion-up: accordion-up 160ms cubic-bezier(0.23, 1, 0.32, 1);
+
+  @keyframes accordion-down {
+    from { height: 0; }
+    to { height: var(--radix-accordion-content-height); }
+  }
+  @keyframes accordion-up {
+    from { height: var(--radix-accordion-content-height); }
+    to { height: 0; }
+  }
+}
+
+@layer base {
+  * { @apply border-border; }
+  html { scroll-behavior: smooth; }
+  body { @apply bg-background font-sans text-foreground antialiased; }
+  h1, h2, h3 { text-wrap: balance; }
+  p { text-wrap: pretty; }
+}
+
+/* Entrance: never from scale(0); a small offset plus opacity. */
+.enter {
+  transition:
+    opacity 500ms var(--ease-out-strong),
+    transform 500ms var(--ease-out-strong);
+  transition-delay: var(--delay, 0ms);
+}
+.enter[data-shown="false"] {
+  opacity: 0;
+  transform: translateY(12px) scale(0.98);
+}
+
+.log-row {
+  transition:
+    opacity 220ms var(--ease-out-strong),
+    transform 220ms var(--ease-out-strong);
+  @starting-style {
+    opacity: 0;
+    transform: translateY(-6px);
+  }
+}
+
+/* Text swaps fade in with a touch of blur to soften the change. */
+.swap {
+  transition:
+    opacity 220ms var(--ease-out-strong),
+    filter 220ms var(--ease-out-strong);
+  @starting-style {
+    opacity: 0;
+    filter: blur(3px);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html { scroll-behavior: auto; }
+  .enter[data-shown="false"] { transform: none; }
+  .log-row, .swap { transition-property: opacity; }
+  .travel { transition: none !important; }
+}

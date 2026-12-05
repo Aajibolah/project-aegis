@@ -1,0 +1,8 @@
+# Private planning material
+plan/
+
+node_modules/
+dist/
+target/
+*.log
+.env*

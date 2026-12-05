@@ -25,7 +25,7 @@ enforcing && fail "a new install must not enforce"
 "$scripts/install.sh" --binary "$bin" --watch "$data" --keys-out "$keys" >/dev/null
 enforcing && fail "changing the watch list switched enforcement on"
 # An operator's choice to enforce survives a new watch list.
-sed -i 's/^\(AEGIS_OPTS=".*\)"$/ --enforce"/' /etc/aegis/aegisd.env
+sed -i '/^AEGIS_OPTS=/s/"$/ --enforce"/' /etc/aegis/aegisd.env
 "$scripts/install.sh" --binary "$bin" --watch "$data" --keys-out "$keys" >/dev/null
 enforcing || fail "changing the watch list switched enforcement off"
 sed -i 's/ --enforce"$/"/' /etc/aegis/aegisd.env

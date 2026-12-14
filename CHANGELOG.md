@@ -1,5 +1,9 @@
 # Changelog
 
+## 2026-12-14 15:10 WCAST
+
+- Added the version 0.2.0 release notes.
+
 ## 2026-12-14 14:50 WCAST: Phase A imported
 
 - Imported the version 0.2.0 work (Phase A) from the Duet bundle as a reviewed pull request.

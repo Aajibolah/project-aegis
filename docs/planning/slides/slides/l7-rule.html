@@ -1,0 +1,10 @@
+<section id="l7-rule" class="dk">
+<p class="eyebrow">Lesson 7 · Failover and recovery</p>
+<h2 class="big a" style="--i:0; width:1500px">Protection never depends on the backend being up.</h2>
+<p class="lead a" style="--i:1; width:1400px">Each agent detects and contains on its own. The backend adds the fleet view, cross machine detection, storage and reports. If it goes down, every machine stays protected and keeps its events until it returns.</p>
+<div class="cards c2">
+<div class="card a" style="--i:2"><h3>Recovery time objective (RTO)</h3><p>How long until a service is back after something fails.</p></div>
+<div class="card a" style="--i:3"><h3>Recovery point objective (RPO)</h3><p>How much recent data could be lost in the worst case.</p></div>
+</div>
+<aside>Memorise this one rule; most of the failover design follows from it. A security tool that stops protecting when its cloud is down is a tool an attacker can switch off by cutting the network. In Aegis the backend is never in the critical path. Two terms appear in every recovery plan: RTO, how long until service is back, and RPO, how much data you could lose. Today, with no backend, v0.1.0 already behaves this way: each machine protects itself and saves its state to disk.</aside>
+</section>

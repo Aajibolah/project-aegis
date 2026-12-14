@@ -1,0 +1,21 @@
+<section id="l4-unlock">
+<p class="eyebrow">Lesson 4 · Releasing</p>
+<h2 class="t">Only a signed token lets a contained process go</h2>
+<div class="row" style="gap:0px; align-items:stretch">
+<p class="step a" style="--i:0"><b>1 Operator key</b><br>kept off the protected machine</p>
+<x-connector style="width:48px; align-self:center"></x-connector>
+<p class="step a" style="--i:1"><b>2 Sign</b><br>aegisd sign-unlock writes token.json for one incident</p>
+<x-connector style="width:48px; align-self:center"></x-connector>
+<p class="step a" style="--i:2"><b>3 Verify</b><br>the daemon checks the token itself</p>
+<x-connector style="width:48px; align-self:center"></x-connector>
+<p class="step hot a" style="--i:3"><b>4 Release</b><br>by command or in the dashboard</p>
+</div>
+<div class="cards c4">
+<div class="card a" style="--i:4"><h3>Signature</h3><p>Ed25519, strict verification.</p></div>
+<div class="card a" style="--i:5"><h3>Machine</h3><p>Bound to this machine’s ID.</p></div>
+<div class="card a" style="--i:6"><h3>Expiry</h3><p>Valid one hour at most, with a clock skew check.</p></div>
+<div class="card a" style="--i:7"><h3>Single use</h3><p>Each nonce works once, remembered across restarts.</p></div>
+</div>
+<div class="card red a" style="--i:8"><h3>Today’s gap, fixed in v0.2</h3><p>The installer creates the operator key on the protected machine, in /root/aegis-keys. Until it is moved, an attacker with root could sign their own unlock. The plan creates it offline or on a hardware key, and later requires 2 of 3 operator signatures.</p></div>
+<aside>Why signatures? If release were just a button or a password, malware with enough access could press it. A signed token proves the decision came from whoever holds the operator key. The token handles the classic attacks: it cannot be replayed because each nonce works once, it cannot be moved to another machine, and it expires within an hour. The weak point today is where the key is born. Separately, aegisd seal can encrypt a file to a recovery key with X25519, HKDF and AES 256 GCM; sealing is manual only and the daemon never encrypts anything by itself.</aside>
+</section>

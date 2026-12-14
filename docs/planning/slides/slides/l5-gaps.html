@@ -1,0 +1,16 @@
+<section id="l5-gaps">
+<p class="eyebrow">Lesson 5 · The threat bar</p>
+<h2 class="t">Where a skilled attacker gets past v0.1.0 today</h2>
+<table class="tb a" style="--i:0">
+<tr><th style="width:4%">#</th><th style="width:34%">Gap in today’s code</th><th style="width:32%">How an attacker uses it</th><th style="width:30%">Fix planned for v0.2</th></tr>
+<tr><td>1</td><td>Exemptions match the file name only</td><td>Names malware sshd and runs it from /tmp</td><td>Full path plus binary hash</td></tr>
+<tr><td>2</td><td>Beacons on common ports never flagged</td><td>Runs command and control over 443</td><td>Judge every port, port as a weight</td></tr>
+<tr><td>3</td><td>Narrow beacon timing window</td><td>Adds jitter or rotates addresses</td><td>Hours of history, jitter tolerant tests</td></tr>
+<tr><td>4</td><td>SIGSTOP can be undone</td><td>A sibling process sends SIGCONT</td><td>cgroup v2 freezer</td></tr>
+<tr><td>5</td><td>Process tree found only at containment</td><td>Double fork so a child escapes</td><td>Move into a cgroup at first anomaly</td></tr>
+<tr><td>6</td><td>Entropy read from the first 64 KB</td><td>Encrypts only some blocks of a file</td><td>Sample several offsets, check headers</td></tr>
+</table>
+<p class="s a" style="--i:1; width:1560px">Also planned: a user on every event, an alert when events are dropped or the daemon goes silent, the operator key moved off the machine, and a signed baseline.</p>
+<p class="tag warn a" style="--i:2">This is why v0.1.0 is not yet the tool you want against a capable attacker</p>
+<aside>Be honest with yourself here. You asked for something that a person with a laptop, a VPN and a few automated tools cannot beat. Today’s preview would not meet that bar: each of these six gaps lets a real attacker walk past a detection that Aegis appears to provide. The good news is that each fix is small and well understood, which is why they come first as v0.2, each with a regression test that failed before the fix.</aside>
+</section>

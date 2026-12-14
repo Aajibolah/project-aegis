@@ -1,5 +1,28 @@
 # Changelog
 
+## 2026-12-14 14:50 WCAST: Phase A imported
+
+- Imported the version 0.2.0 work (Phase A) from the Duet bundle as a reviewed pull request.
+- Fixed the exempt path check, which rejected Unix paths on Windows and made the default rules fail to load there.
+- Removed links to private pages from the planning documents.
+
+## 2026-12-13 20:50 WCAST: version 0.2.0
+
+Phase A of the capability review. See `docs/MIGRATION.md` before upgrading.
+
+- Exemptions now name full paths, are honoured only for root owned files that nobody else can replace, and can be pinned to a SHA-256. A copy of a system service under another path is no longer skipped.
+- Beacons on common ports such as 443 are judged too, using regularity and repetition over a 30 minute history per destination, grouped by host and by network so rotating addresses and ports still add up.
+- File contents are sampled at up to eight places, not only the first 64 KB, and a file whose bytes no longer match its type (a `.pdf` that is not a PDF) counts as destroyed.
+- Suspension uses the cgroup v2 freezer, which SIGCONT cannot undo. A process gets a cgroup of its own at its first anomalous event, so children that detach by double forking are contained with it. Leftover groups are removed at startup.
+- Network blocking now works on hybrid cgroup systems (cgroup v2 at `/sys/fs/cgroup/unified`).
+- Incidents record user id, login session, cgroup and container id.
+- Dropped sensor events open a `sensor_blind` incident; `aegisd check` reports a stalled engine or dropped events for monitoring.
+- Operator keys are made off the protected machine with `aegisd keygen`; `init` and the installer take the public keys. `--generate-keys-here` keeps the old behaviour for trials.
+- Tiers renamed to alert, network block and suspend. Old names still load.
+- A baseline saved by 0.1.0 is discarded and learned again, because the features changed.
+- Added three simulator scenarios (intermittent encryption, HTTPS beacon, masquerading service), kernel tests for the freezer, SIGCONT and double fork escape, and stronger end to end checks.
+- Added `docs/MIGRATION.md`, `docs/ARCHITECTURE.md`, `docs/EBPF.md` and the planning documents in `docs/planning/`.
+
 ## 2026-12-05 23:10 WCAST
 
 - The release workflow now installs each Linux archive on a clean machine before drafting a pre-release.

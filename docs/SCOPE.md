@@ -20,9 +20,9 @@ Items 12 to 18 remain open. Detection has been tested only on synthetic behaviou
 A privileged daemon (`aegisd`) that:
 
 - collects file, process and network events from the operating system;
-- keeps a per-process policy cache that is enforced inline (fast path);
+- keeps a per-process policy cache that is checked first (fast path); containment is applied after the event, not inside the system call;
 - scores other events with Half-Space Trees and Welford variance detectors (slow path);
-- applies containment after 3 anomalous events: shadow quarantine (0.50 to 0.74), transport wrap (0.75 to 0.89) or lockdown (0.90 and above);
+- applies containment after 3 anomalous events: alert (0.50 to 0.74), network block (0.75 to 0.89) or suspend (0.90 and above). These were called shadow quarantine, transport wrap and lockdown in the first specification and in 0.1.0;
 - releases containment only with an Ed25519-signed operator command.
 
 CLI: `init`, `daemon [--dry-run] [--metrics-port]`, `status`, `verify-token`, `emergency-unlock`.

@@ -33,6 +33,21 @@ pub trait Responder: Send + Sync {
     fn contain(&self, process: ProcessKey, tier: ThreatTier) -> Result<String, PlatformError>;
     /// Reverses everything previously applied to the process.
     fn release(&self, process: ProcessKey) -> Result<(), PlatformError>;
+    /// Called at a process's first anomalous score in enforce mode. Moves the
+    /// process into a group of its own so that every child it starts from then
+    /// on is contained with it, even one that detaches from its parent.
+    fn prepare(&self, _process: ProcessKey) -> Result<String, PlatformError> {
+        Err(PlatformError::Unsupported("early process tracking"))
+    }
+    /// Undoes `prepare` for a process that was never contained.
+    fn forget(&self, _process: ProcessKey) -> Result<(), PlatformError> {
+        Ok(())
+    }
+    /// Removes what `prepare` left behind in an earlier run, except for the
+    /// given processes, which are still contained. Returns how many it removed.
+    fn sweep(&self, _keep: &[ProcessKey]) -> Result<usize, PlatformError> {
+        Ok(0)
+    }
 }
 
 /// Handed to sensor threads. Events are dropped, and counted, when the daemon

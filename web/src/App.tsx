@@ -11,9 +11,9 @@ import { Workflow } from "@/sections/workflow"
 const REPO = "https://github.com/Aajibolah/project-aegis"
 
 const tiers = [
-  { range: "0.50 – 0.74", name: "Shadow quarantine", color: "bg-tier1", body: "Alerts you, or optionally blocks new connections. Copy-on-write quarantine is planned and not built yet." },
-  { range: "0.75 – 0.89", name: "Transport wrap", color: "bg-tier2", body: "New connections from the process tree are dropped, cutting off a command server. Existing ones are not touched." },
-  { range: "0.90 – 1.00", name: "Lockdown", color: "bg-tier3", body: "The process tree is suspended until you release it with a signed token." },
+  { range: "0.50 – 0.74", name: "Alert", color: "bg-tier1", body: "Alerts you, or optionally blocks new connections. Copy-on-write quarantine is planned and not built yet." },
+  { range: "0.75 – 0.89", name: "Network block", color: "bg-tier2", body: "New connections from the process tree are dropped, cutting off a command server. Existing ones are not touched." },
+  { range: "0.90 – 1.00", name: "Suspend", color: "bg-tier3", body: "The process tree is frozen with the cgroup freezer until you release it with a signed token. A SIGCONT cannot undo it." },
 ]
 
 const guardrails = [
@@ -90,7 +90,7 @@ export default function App() {
           </Reveal>
         </div>
 
-        <Section id="workflow" title="Follow one event through the daemon" lead="Analysis happens off to the side. Once a process earns a policy, its next calls are handled inline from a cache.">
+        <Section id="workflow" title="Follow one event through the daemon" lead="Analysis happens off to the side. Once a process earns a policy, its later events skip analysis because the policy is already in force. Calls are not blocked inside the kernel yet.">
           <Workflow />
         </Section>
 

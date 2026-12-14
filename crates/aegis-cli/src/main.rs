@@ -12,8 +12,9 @@ use aegis_core::{is_protected_path, Rules, SecurityEvent};
 use aegis_crypto::{seal, OperatorKeys, RecoveryKeys, UnlockToken};
 use aegis_daemon::{
     engine::{Engine, EngineConfig},
+    generate_keys,
     run::{run, Options},
-    unix_secs, Mode, StateDir,
+    unix_secs, KeySource, Mode, StateDir,
 };
 use aegis_ml::Detector;
 use aegis_platform::simulate::SimulatedResponder;
@@ -46,10 +47,29 @@ struct Server {
 
 #[derive(Subcommand)]
 enum Command {
-    /// Create machine identity, API token and operator keys.
-    Init {
-        /// Where to write the secret keys. Move them off this machine afterwards.
+    /// Make operator and recovery key pairs. Run this on a machine other than
+    /// the one Aegis protects, and copy only the .pub files to it.
+    Keygen {
+        /// Directory for the four key files.
         #[arg(long)]
+        out: PathBuf,
+    },
+    /// Create machine identity and API token, and install the operator's
+    /// public keys.
+    Init {
+        /// operator.pub made with `aegisd keygen` on another machine.
+        #[arg(long, required_unless_present = "generate_keys_here")]
+        operator_pub: Option<PathBuf>,
+        /// recovery.pub made with `aegisd keygen`. Without it, `seal` is unavailable.
+        #[arg(long, requires = "operator_pub")]
+        recovery_pub: Option<PathBuf>,
+        /// Make the key pairs on this machine, as version 0.1.0 did. The secret
+        /// keys then sit on the machine they protect, so an intruder with root
+        /// could sign their own unlock. For demos and tests.
+        #[arg(long, conflicts_with_all = ["operator_pub", "recovery_pub"])]
+        generate_keys_here: bool,
+        /// With --generate-keys-here: where to write the secret keys.
+        #[arg(long, requires = "generate_keys_here")]
         keys_out: Option<PathBuf>,
     },
     /// Run the daemon. It observes only unless --enforce is given.
@@ -77,6 +97,10 @@ enum Command {
     },
     /// Show the running daemon's status.
     Status(Server),
+    /// Exit 0 when the daemon is running and healthy, 2 otherwise. For
+    /// monitoring: it fails when the engine is stuck or the sensors are
+    /// dropping events.
+    Check(Server),
     /// List incidents from the running daemon.
     Incidents(Server),
     /// Print the dashboard address, including the access token.
@@ -189,6 +213,7 @@ fn replay(file: &Path, rules: Rules, seed: u64) -> Result<()> {
         tier1_blocks_network: false,
         machine_id: "replay".into(),
         operator_key: OperatorKeys::generate().signing.verifying_key(),
+        verify_exemptions: false,
     };
     let mut engine = Engine::new(config, Detector::new(seed), Arc::new(SimulatedResponder));
     let reader = BufReader::new(
@@ -234,12 +259,39 @@ async fn main() -> Result<()> {
     let state = StateDir(cli.state_dir.unwrap_or_else(StateDir::default_path));
 
     match cli.command {
-        Command::Init { keys_out } => {
-            let keys = keys_out.unwrap_or_else(|| state.file("operator-keys"));
-            state.initialize(&keys)?;
-            println!("Initialized {}", state.0.display());
-            println!("Secret keys: {}", keys.display());
-            println!("Move operator.key and recovery.key to a safe place off this machine.");
+        Command::Keygen { out } => {
+            generate_keys(&out)?;
+            println!("Keys written to {}", out.display());
+            println!("Copy operator.pub and recovery.pub to the protected machine and run");
+            println!("  aegisd init --operator-pub operator.pub --recovery-pub recovery.pub");
+            println!("Keep operator.key and recovery.key here, never on the protected machine.");
+        }
+        Command::Init {
+            operator_pub,
+            recovery_pub,
+            generate_keys_here,
+            keys_out,
+        } => {
+            if generate_keys_here {
+                let keys = keys_out.unwrap_or_else(|| state.file("operator-keys"));
+                state.initialize(KeySource::GenerateHere { keys_out: &keys })?;
+                println!("Initialized {}", state.0.display());
+                println!("Secret keys: {}", keys.display());
+                println!(
+                    "These secret keys are on the machine they protect. Move operator.key and \
+                     recovery.key off it, or use `aegisd keygen` elsewhere next time."
+                );
+            } else {
+                let operator_pub = operator_pub.expect("required by the argument parser");
+                state.initialize(KeySource::Provided {
+                    operator_pub: &operator_pub,
+                    recovery_pub: recovery_pub.as_deref(),
+                })?;
+                println!("Initialized {}", state.0.display());
+                if recovery_pub.is_none() {
+                    println!("No recovery key installed, so `aegisd seal` is unavailable.");
+                }
+            }
         }
         Command::Daemon {
             dry_run: _,
@@ -255,7 +307,9 @@ async fn main() -> Result<()> {
                 let demo = StateDir(
                     std::env::temp_dir().join(format!("aegis-demo-{}", std::process::id())),
                 );
-                demo.initialize(&demo.file("operator-keys"))?;
+                demo.initialize(KeySource::GenerateHere {
+                    keys_out: &demo.file("operator-keys"),
+                })?;
                 let token = demo.read_text("api.token")?;
                 eprintln!("\nDemo state: {}", demo.0.display());
                 eprintln!(
@@ -290,6 +344,21 @@ async fn main() -> Result<()> {
                 serde_json::to_string_pretty(&api(&state, &server, "GET", "/api/status", None)?)?
             )
         }
+        Command::Check(server) => match api(&state, &server, "GET", "/api/status", None) {
+            Ok(status) if status["healthy"].as_bool() == Some(true) => println!("ok"),
+            Ok(status) => {
+                let problems: Vec<&str> = status["problems"]
+                    .as_array()
+                    .map(|a| a.iter().filter_map(Value::as_str).collect())
+                    .unwrap_or_default();
+                eprintln!("unhealthy: {}", problems.join("; "));
+                std::process::exit(2);
+            }
+            Err(e) => {
+                eprintln!("unhealthy: {e:#}");
+                std::process::exit(2);
+            }
+        },
         Command::Incidents(server) => {
             println!(
                 "{}",

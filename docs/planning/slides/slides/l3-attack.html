@@ -1,0 +1,31 @@
+<section id="l3-attack">
+<p class="eyebrow">Lesson 3 · Worked example</p>
+<h2 class="t">Watch an attack get caught</h2>
+<div class="row" style="gap:64px">
+<div class="col" style="width:900px; gap:22px">
+<p class="s" style="color:#3B4A43">Sample scenario from the dashboard mockup: ransomware on ledgerdb01</p>
+<div class="tl au" style="--t:300ms"><p class="tm">09:40:51</p><p class="ev">svc_backup opens an SSH session from an internal address</p></div>
+<div class="tl au" style="--t:1000ms"><p class="tm">09:41:02</p><p class="ev">/tmp/.cache/upd starts: unsigned, never seen in the fleet</p></div>
+<div class="tl au" style="--t:1700ms"><p class="tm">09:41:05</p><p class="ev">412 files rewritten in 3 seconds; entropy jumps from 4.1 to 7.9</p></div>
+<div class="tl au" style="--t:2400ms"><p class="tm">09:41:06</p><p class="ev"><b>Risk sign plus score 0.93 for 3 windows in a row: tier 3</b></p></div>
+<div class="tl au" style="--t:3600ms"><p class="tm">09:41:06</p><p class="ev">Process tree frozen</p></div>
+<div class="tl au" style="--t:4100ms"><p class="tm">09:41:07</p><p class="ev">Network blocked for the process, alert recorded</p></div>
+</div>
+<div class="col" style="width:700px; gap:20px">
+<p class="s" style="font-weight:600; color:#0B1A13">Score</p>
+<div class="bar"><div class="fill fillgo"></div></div>
+<div style="position:relative; width:680px; height:40px">
+<p class="lbl" style="left:208px; top:0px; width:64px; text-align:center">0.35</p>
+<p class="lbl" style="left:310px; top:0px; width:64px; text-align:center">0.50</p>
+<p class="lbl" style="left:478px; top:0px; width:64px; text-align:center">0.75</p>
+<p class="lbl" style="left:582px; top:0px; width:64px; text-align:center">0.90</p>
+</div>
+<p class="lead at" style="--t:3800ms; font-weight:600; color:#B3122A">0.93, tier 3: suspend</p>
+<p class="s" style="font-weight:600; color:#0B1A13; margin-top:8px">Streak of anomalous windows</p>
+<div class="row" style="gap:20px"><div class="dot3 litgo" style="--t:2600ms"></div><div class="dot3 litgo" style="--t:3000ms"></div><div class="dot3 litgo" style="--t:3400ms"></div><p class="s at" style="--t:3400ms">3 of 3</p></div>
+<p class="tag warn au" style="--t:4400ms; margin-top:12px">Contained 4 seconds after the payload started</p>
+<p class="s at" style="--t:4800ms">Today tier 3 uses SIGSTOP. The cgroup freezer shown here is the planned v0.2 fix.</p>
+</div>
+</div>
+<aside>Walk through the timeline slowly. Nothing about the SSH login is suspicious on its own. The new binary in /tmp is unusual but not yet dangerous. The moment it rewrites 412 files in 3 seconds and the written data looks random, two things are true at once: the anomaly score is high, and the ransomware risk sign is present. After three windows in a row, policy reaches tier 3 and the responder stops the process tree and blocks its network. This is sample data from the dashboard mockup, not a real incident. In v0.1.0, tier 3 uses SIGSTOP, which a sibling process could undo; v0.2 switches to the cgroup v2 freezer, which signals cannot undo.</aside>
+</section>

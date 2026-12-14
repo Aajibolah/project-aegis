@@ -94,6 +94,7 @@ pub(super) fn start(sink: EventSink) -> Result<(), PlatformError> {
                         ppid: info.ppid,
                         timestamp_ms: now_ms(),
                         binary: info.binary,
+                        identity: info.identity,
                         kind: EventKind::NetConnect {
                             addr: s.remote,
                             port: s.remote_port,

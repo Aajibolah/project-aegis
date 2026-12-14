@@ -1,0 +1,20 @@
+<section id="l8-guards" class="dk">
+<p class="eyebrow">Lesson 8 · The learning loop · planned</p>
+<h2 class="t">Why attackers cannot teach it to look away</h2>
+<div class="row" style="gap:48px">
+<div class="card grow a" style="--i:0"><h3>Guards against poisoned learning</h3>
+<p><span class="k">Provenance:</span> every training example records its source; data from a device under investigation waits until the case closes.</p>
+<p><span class="k">Trusted labels:</span> only analyst verdicts, weighted by track record.</p>
+<p><span class="k">Gold test set:</span> attacks it must always catch; any miss blocks the change.</p>
+<p><span class="k">Influence limits:</span> no device, user or tenant can move a model far.</p>
+<p><span class="k">Isolation:</span> training has no route to signing keys or production.</p></div>
+<div class="card grow a" style="--i:2"><h3>Why it never changes itself unreviewed</h3>
+<p><span class="k">Attackers would steer it</span> with crafted activity until it ignores them.</p>
+<p><span class="k">One mistake reaches every machine</span> at once.</p>
+<p><span class="k">Trust needs a chain:</span> self rewriting code has no one to vouch for it.</p>
+<p><span class="k">Models make plausible mistakes</span>, which is what attackers look for.</p>
+<p><span class="k">Auditors expect</span> approved, traceable changes under SOC 2, ISO 27001 and PCI DSS.</p></div>
+</div>
+<p class="lead a" style="--i:4">Most proposals are tested and reviewed within a day, so it still improves fast.</p>
+<aside>A learning system that changes itself is a gift to a patient attacker: feed it enough crafted activity and it learns that the attack is normal. The guards break that loop. Labels come only from people. A gold set of attacks must always be caught. No single source can move the model much. And the training environment cannot reach signing keys. Today’s v0.1.0 already has a small version of this idea: its baseline learns only from benign scores and never from risky windows.</aside>
+</section>

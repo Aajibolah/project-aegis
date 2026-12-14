@@ -1,0 +1,197 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Aegis console mockup</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Schibsted+Grotesk:wght@400;500;600;800&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#ffffff,#04140d);--panel:light-dark(#f6f8f7,#0b2219);--line:light-dark(#dfe5e2,#1d3a2e);--ink:light-dark(#0b0f0d,#e9f3ee);--quiet:light-dark(#4d5a54,#a3b8ad);--em:light-dark(#00875a,#2fd39a);--emf:light-dark(#00a86b,#00a86b);--pink:light-dark(#ffd6e0,#4a1c2a);--crit:light-dark(#b3122a,#ff8fa3);--high:light-dark(#a34700,#ffb27a);--med:light-dark(#6b5a00,#e8d36a);--low:light-dark(#4d5a54,#a3b8ad)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+html,body{height:100%}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.5 "Schibsted Grotesk",system-ui,sans-serif;overflow-x:clip}
+button{font:inherit;cursor:pointer}
+button:focus-visible,a:focus-visible,select:focus-visible{outline:3px solid var(--em);outline-offset:2px}
+.app{display:grid;grid-template-columns:220px minmax(0,1fr);min-height:100%}
+aside{background:#04140d;color:#e9f3ee;padding:20px 12px;display:flex;flex-direction:column;gap:4px}
+.brand{display:flex;align-items:center;gap:10px;padding:4px 10px 18px;font-weight:800;font-size:20px}
+.brand svg{flex:none}
+nav a{display:flex;align-items:center;min-height:44px;padding:0 12px;border-radius:8px;color:#cfe3d8;text-decoration:none;font-weight:500}
+nav a:hover{background:#0f2e22}
+nav a[aria-current=page]{background:#00a86b;color:#04140d;font-weight:600}
+nav a .n{margin-left:auto;background:#ffd6e0;color:#6b0f1f;border-radius:10px;padding:0 8px;font-size:13px;font-weight:600}
+.tenant{margin-top:auto;font-size:13px;color:#a3b8ad;padding:12px}
+.tenant b{display:block;color:#e9f3ee}
+main{padding:24px max(16px,3vw) 48px;max-width:1240px;width:100%}
+.top{display:flex;flex-wrap:wrap;align-items:flex-end;gap:12px;justify-content:space-between;margin-bottom:20px}
+h1{font-size:clamp(28px,3.4vw,40px);line-height:1.05;margin:0;font-weight:800}
+h2{font-size:19px;margin:0 0 12px}
+.sub{color:var(--quiet);margin:6px 0 0}
+.sample{font-size:13px;color:var(--quiet)}
+.grid{display:grid;gap:16px}
+.kpis{grid-template-columns:repeat(auto-fit,minmax(170px,1fr))}
+.kpi{background:var(--panel);border-radius:12px;padding:16px}
+.kpi .v{font-size:34px;font-weight:800;line-height:1.1}
+.kpi .l{color:var(--quiet);font-size:14px}
+.kpi.bad{background:var(--pink)}
+.kpi.bad .v{color:var(--crit)}
+.two{grid-template-columns:minmax(0,1.6fr) minmax(0,1fr)}
+@media(max-width:900px){.two{grid-template-columns:minmax(0,1fr)}}
+.card{border:1px solid var(--line);border-radius:12px;padding:16px;background:var(--bg)}
+.bars{display:flex;align-items:flex-end;gap:6px;height:160px;padding-top:8px}
+.bars .d{flex:1;display:flex;flex-direction:column;justify-content:flex-end;gap:2px;height:100%}
+.bars .d span{display:block;border-radius:3px}
+.axis{display:flex;gap:6px;font-size:13px;color:var(--quiet)}.axis span{flex:1;text-align:center}
+.key{display:flex;flex-wrap:wrap;gap:14px;font-size:13px;color:var(--quiet);margin-top:8px}
+.key i{display:inline-block;width:10px;height:10px;border-radius:2px;margin-right:6px;vertical-align:middle}
+table{width:100%;border-collapse:collapse}
+th{text-align:left;font-size:13px;color:var(--quiet);font-weight:500;padding:8px;border-bottom:1px solid var(--line)}
+td{padding:10px 8px;border-bottom:1px solid var(--line);vertical-align:top}
+tr.click{cursor:pointer}tr.click:hover td{background:var(--panel)}
+.scroll{overflow-x:auto}
+.sev{display:inline-block;font-weight:600;font-size:13px;padding:2px 8px;border-radius:6px;white-space:nowrap}
+.sev.critical{background:var(--pink);color:var(--crit)}.sev.high{color:var(--high);border:1px solid var(--high)}.sev.medium{color:var(--med);border:1px solid var(--med)}.sev.low{color:var(--low);border:1px solid var(--line)}
+.tag{display:inline-block;font-size:13px;background:var(--panel);border-radius:6px;padding:2px 8px;margin:2px 4px 2px 0;white-space:nowrap}
+.ok{color:var(--em);font-weight:600}.warn{color:var(--crit);font-weight:600}
+.btn{min-height:44px;padding:0 16px;border-radius:8px;border:1px solid var(--line);background:var(--bg);color:var(--ink);font-weight:600}
+.btn.pri{background:var(--emf);border-color:var(--emf);color:#04140d}
+.btn.danger{background:var(--pink);border-color:var(--pink);color:var(--crit)}
+.btn[disabled]{opacity:.55;cursor:default}
+.row{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.filters{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:12px}
+.chip{min-height:44px;padding:0 14px;border-radius:22px;border:1px solid var(--line);background:var(--bg);color:var(--ink)}
+.chip[aria-pressed=true]{background:var(--ink);color:var(--bg);border-color:var(--ink)}
+.tl{list-style:none;margin:0;padding:0}
+.tl li{display:grid;grid-template-columns:70px minmax(0,1fr);gap:12px;padding:8px 0;border-bottom:1px solid var(--line)}
+.tl time{color:var(--quiet);font-variant-numeric:tabular-nums}
+.tree{font-size:14px;background:var(--panel);border-radius:8px;padding:12px;margin:0;white-space:pre;overflow-x:auto;font-family:ui-monospace,Menlo,Consolas,monospace}
+.meter{height:10px;border-radius:5px;background:var(--panel);overflow:hidden;display:flex}
+.meter span{display:block;height:100%}
+.cov{display:grid;grid-template-columns:minmax(130px,200px) minmax(0,1fr) 90px;gap:10px;align-items:center;padding:8px 0;border-bottom:1px solid var(--line)}
+.prop{border:1px solid var(--line);border-radius:12px;padding:16px;display:grid;gap:10px}
+.prop h3{margin:0;font-size:17px}
+.checks{display:flex;flex-wrap:wrap;gap:6px}
+.status{font-size:14px;color:var(--quiet)}
+.ver{border-left:3px solid var(--line);padding:4px 0 12px 16px;margin-left:6px}
+.ver.now{border-color:var(--emf)}
+.ver h3{margin:0;font-size:17px}
+.ver ul{margin:6px 0 0;padding-left:18px}
+dialog{border:0;border-radius:14px;padding:24px;max-width:420px;width:calc(100% - 32px);background:var(--bg);color:var(--ink);box-shadow:0 10px 40px rgba(0,0,0,.35)}
+dialog::backdrop{background:rgba(4,20,13,.55)}
+.key-ic{width:64px;height:64px;margin:4px auto 12px;display:block}
+.note{font-size:14px;color:var(--quiet);margin-top:8px}
+@media(max-width:760px){.app{grid-template-columns:minmax(0,1fr)}aside{padding:12px}.brand{padding:4px 6px 8px}nav{display:flex;overflow-x:auto;gap:4px}nav a{flex:none}.tenant{display:none}}
+@media(max-width:600px){table{font-size:13px}.stack thead{display:none}.stack tr{display:grid;padding-block:10px}.stack td{display:flow-root;border:0;padding:3px 0;padding-inline-start:8em;text-align:start}.stack td::before{content:attr(data-l);float:inline-start;width:7.5em;margin-inline-start:-8em;white-space:normal;color:var(--quiet)}.stack td:empty{display:none}.cov{grid-template-columns:minmax(0,1fr) 70px}.cov .meter{grid-column:1/-1;grid-row:2}}
+@media(prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}}
+</style>
+<script>new MutationObserver(()=>{for(const c of document.querySelectorAll('.stack td:not([data-l])')){let i=0,p=c;while(p=p.previousElementSibling)i+=p.colSpan;c.dataset.l=c.closest('table').rows[0].cells[i]?.textContent||''}}).observe(document,{childList:true,subtree:true})</script>
+</head>
+<body>
+<div class="app">
+<aside>
+<div class="brand"><svg width="28" height="28" viewBox="0 0 28 28" aria-hidden="true"><path d="M14 2l10 4v7c0 6.5-4.3 11.2-10 13C8.3 24.2 4 19.5 4 13V6z" fill="#00a86b"/><path d="M9.5 14l3 3 6-6.5" fill="none" stroke="#04140d" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></svg>Aegis</div>
+<nav id="nav" aria-label="Sections"></nav>
+<div class="tenant">Tenant<b>Demo tenant</b>Signed in as analyst, hardware key enrolled</div>
+</aside>
+<main id="main"></main>
+</div>
+<dialog id="keyDlg" aria-labelledby="keyTitle">
+<svg class="key-ic" viewBox="0 0 64 64" aria-hidden="true"><rect x="20" y="6" width="24" height="40" rx="6" fill="#00a86b"/><circle cx="32" cy="22" r="6" fill="#04140d"/><rect x="26" y="46" width="12" height="12" rx="2" fill="#a3b8ad"/></svg>
+<h2 id="keyTitle" style="text-align:center">Touch your security key</h2>
+<p id="keyText" style="text-align:center;margin:0 0 16px"></p>
+<div class="row" style="justify-content:center"><button class="btn" id="keyCancel">Cancel</button><button class="btn pri" id="keyOk">Simulate key touch</button></div>
+</dialog>
+<script>
+{
+const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const views=[['overview','Overview'],['alerts','Alerts'],['incident','Incident'],['containment','Containment'],['coverage','ATT&CK coverage'],['reports','Reports'],['learning','Verdicts and learning'],['fleet','Fleet'],['changelog','Changelog']];
+const alerts=[
+{id:'A1042',sev:'critical',tech:'T1486',name:'Files being encrypted at high rate',tactic:'Impact',dev:'ledgerdb01',os:'Linux',user:'svc_backup',proc:'/tmp/.cache/upd',score:.93,time:'09:41',state:'Contained, process frozen'},
+{id:'A1041',sev:'high',tech:'T1071.001',name:'Regular beacon to new host over 443',tactic:'Command and Control',dev:'payapi03',os:'Linux',user:'www',proc:'/usr/bin/python3',score:.81,time:'09:12',state:'Isolation proposed'},
+{id:'A1040',sev:'high',tech:'T1078',name:'Sign in from new country, then admin role granted',tactic:'Initial Access',dev:'Entra ID',os:'Identity',user:'f.ade',proc:'Sign in log',score:.78,time:'08:55',state:'Account lock proposed'},
+{id:'A1039',sev:'medium',tech:'T1003.008',name:'Password file read by unusual process',tactic:'Credential Access',dev:'k8snode07',os:'Kubernetes',user:'root',proc:'pod billing/worker',score:.62,time:'08:20',state:'Open'},
+{id:'A1038',sev:'medium',tech:'Defense Impairment',name:'Agent sensor stopped, heartbeat missing',tactic:'Defense Impairment',dev:'LAPTOP114',os:'Windows',user:'t.oke',proc:'aegis agent',score:.6,time:'07:58',state:'Open'},
+{id:'A1037',sev:'low',tech:'T1059.004',name:'Shell started by web server process',tactic:'Execution',dev:'web02',os:'Linux',user:'nginx',proc:'/bin/sh',score:.44,time:'06:30',state:'Open'},
+{id:'A1036',sev:'low',tech:'T1110',name:'Repeated failed SSH logins',tactic:'Credential Access',dev:'bastion01',os:'Linux',user:'unknown',proc:'sshd',score:.38,time:'05:02',state:'Auto closed, source blocked'}];
+const verdict={};
+let sel='A1042',filt='all';
+const props=[
+{id:'p1',title:'Contain process freeze on A1041 with network isolation',dev:'payapi03',who:'Proposed by Ada (analyst)',need:1,why:'Beacon every 60 seconds to a host first seen today.',state:'waiting'},
+{id:'p2',title:'Lock account f.ade and revoke sessions',dev:'Entra ID',who:'Proposed by Ada (analyst)',need:1,why:'Sign in from a new country followed by a role change.',state:'waiting'},
+{id:'p3',title:'Isolate 12 hosts in the payments pool',dev:'12 devices',who:'Proposed by Musa (SOC lead)',need:2,why:'Same beacon pattern seen on 12 hosts. Two person rule applies above 5 devices.',state:'waiting'}];
+const learn=[
+{id:'l1',title:'Lower beacon regularity threshold for the payments pool',src:'14 analyst verdicts this week',kind:'Threshold tuning',checks:['Unit tests passed','Attack replay 412 of 412','False positive replay: 3 fewer alerts a day','Performance within budget'],reviewers:1,state:'open'},
+{id:'l2',title:'New detection rule for an exploited OpenSSL flaw',src:'CISA KEV and OSV feed update',kind:'New rule',checks:['Unit tests passed','Attack replay 413 of 413 with new test','False positive replay: no change'],reviewers:1,state:'open'},
+{id:'l3',title:'Add exemption for backup tool on ledgerdb01',src:'Model suggestion from 3 verdicts',kind:'Exemption, lowers detection',checks:['Unit tests passed','Attack replay 411 of 412: ransomware test now missed'],reviewers:2,state:'blocked'},
+{id:'l4',title:'Upgrade a vulnerable compression library in the agent',src:'Trivy scan of the agent build',kind:'Dependency patch',checks:['Unit tests passed','Attack replay 412 of 412','SBOM updated'],reviewers:2,state:'open'}];
+const devices=[['ledgerdb01','Linux','v1.0.2','Contained','09:41'],['payapi03','Linux','v1.0.2','Healthy','09:44'],['payapi04','Linux','v1.0.2','Healthy','09:44'],['k8snode07','Kubernetes','v1.0.2','Healthy','09:44'],['k8snode08','Kubernetes','v1.0.1','Upgrade pending','09:43'],['web02','Linux','v1.0.2','Healthy','09:44'],['bastion01','Linux','v1.0.2','Healthy','09:44'],['LAPTOP114','Windows','v1.3.0 beta','Silent 1h 46m','07:58'],['LAPTOP121','Windows','v1.3.0 beta','Healthy','09:44'],['MAC031','macOS','not yet supported','No agent','none']];
+const days=[[3,6,1],[2,5,0],[4,7,1],[3,4,0],[5,8,2],[2,6,0],[3,5,1],[4,9,1],[2,7,0],[6,10,2],[3,6,1],[4,8,0],[5,11,3],[2,4,1]];
+const cov=[['Initial Access',55,20],['Execution',70,15],['Persistence',45,25],['Privilege Escalation',50,20],['Defense Impairment',60,15],['Credential Access',55,20],['Discovery',30,25],['Lateral Movement',35,25],['Command and Control',65,15],['Exfiltration',40,20],['Impact',80,10]];
+const nav=document.getElementById('nav'),main=document.getElementById('main');
+const open=()=>alerts.filter(a=>!/closed/i.test(a.state)).length;
+const sevTag=s=>`<span class="sev ${s}">${s[0].toUpperCase()+s.slice(1)}</span>`;
+const head=(t,s)=>`<div class="top"><div><h1>${t}</h1><p class="sub">${s}</p></div><span class="sample">Sample data for illustration only</span></div>`;
+const R={
+overview(){const tot=days.map(d=>d[0]+d[1]+d[2]),mx=Math.max(...tot);
+return head('2 incidents need you this morning','Fleet of 1,284 devices. Ransomware on ledgerdb01 was frozen in 4 seconds.')+
+`<div class="grid kpis"><div class="kpi bad"><div class="v">2</div><div class="l">Incidents waiting on approval</div></div><div class="kpi"><div class="v">${open()}</div><div class="l">Open alerts</div></div><div class="kpi"><div class="v">1,281</div><div class="l">Agents healthy of 1,284</div></div><div class="kpi"><div class="v">4 s</div><div class="l">Time to contain, last incident</div></div></div>
+<div class="grid two" style="margin-top:16px"><div class="card"><h2>Alerts per day, last 14 days</h2><div class="bars">${days.map((d,i)=>`<div class="d" title="${d[0]+d[1]+d[2]} alerts">${[[d[2],'var(--crit)'],[d[0],'var(--high)'],[d[1],'var(--emf)']].map(([n,c])=>`<span style="height:${n/mx*100}%;background:${c}"></span>`).join('')}</div>`).join('')}</div><div class="axis"><span>14 days ago</span><span style="text-align:right">Today</span></div><div class="key"><span><i style="background:var(--crit)"></i>Critical</span><span><i style="background:var(--high)"></i>High</span><span><i style="background:var(--emf)"></i>Medium and low</span></div></div>
+<div class="card"><h2>Needs attention</h2><table><tbody>${alerts.slice(0,4).map(a=>`<tr class="click" data-a="${a.id}"><td>${sevTag(a.sev)}</td><td><b>${esc(a.name)}</b><br><span class="sample">${esc(a.dev)} · ${esc(a.tech)}</span></td></tr>`).join('')}</tbody></table></div></div>
+<div class="grid two" style="margin-top:16px"><div class="card"><h2>Fleet health</h2>${[['Linux servers',812,1],['Kubernetes nodes',236,1],['Windows (beta)',214,1],['Cloud and identity sources',22,0]].map(([n,c,s])=>`<div class="cov" style="grid-template-columns:minmax(0,1fr) 80px"><span>${n}</span><b style="text-align:right">${c}</b></div>`).join('')}<p class="note">3 agents need a look: 1 silent, 1 contained, 1 upgrade pending.</p></div><div class="card"><h2>Top techniques this week</h2>${[['T1071.001 Web protocols',18],['T1110 Brute force',11],['T1078 Valid accounts',6],['T1486 Data encrypted',1]].map(([n,c])=>`<div class="cov" style="grid-template-columns:minmax(0,1fr) 50px"><span>${n}</span><b style="text-align:right">${c}</b></div>`).join('')}</div></div>`},
+alerts(){const list=alerts.filter(a=>filt==='all'||a.sev===filt);
+return head('Alerts','Each alert carries its score, its ATT&CK technique and the evidence behind it. Click one to investigate.')+
+`<div class="filters" role="group" aria-label="Filter by severity">${['all','critical','high','medium','low'].map(f=>`<button class="chip" data-f="${f}" aria-pressed="${filt===f}">${f==='all'?'All':f[0].toUpperCase()+f.slice(1)}</button>`).join('')}</div>
+<div class="scroll"><table class="stack"><thead><tr><th>Severity</th><th>Alert</th><th>ATT&amp;CK</th><th>Device</th><th>Score</th><th>Time</th><th>State</th></tr></thead><tbody>${list.map(a=>`<tr class="click" data-a="${a.id}"><td>${sevTag(a.sev)}</td><td><b>${esc(a.name)}</b></td><td><span class="tag">${esc(a.tech)}</span><span class="sample">${esc(a.tactic)}</span></td><td>${esc(a.dev)}<br><span class="sample">${esc(a.os)}</span></td><td>${a.score.toFixed(2)}</td><td>${a.time}</td><td>${esc(verdict[a.id]?'Verdict: '+verdict[a.id]:a.state)}</td></tr>`).join('')}</tbody></table></div>`},
+incident(){const a=alerts.find(x=>x.id===sel);
+const tl={A1042:[['09:40:51','svc_backup opened an SSH session from 10.4.2.19'],['09:41:02','/tmp/.cache/upd started by bash, unsigned, first seen in the fleet'],['09:41:05','412 files rewritten in 3 seconds, entropy jumped from 4.1 to 7.9'],['09:41:06','Score 0.93, critical tier reached after 3 windows in a row'],['09:41:06','Agent froze the process tree with cgroup freezer'],['09:41:07','Network blocked for the cgroup, alert sent to backend']]}[a.id]||[['3 min ago','First suspicious event recorded'],['2 min ago','Score crossed the alert threshold'],['Now','Alert raised and sent to backend']];
+return head(`${esc(a.name)}`,`${esc(a.dev)} · ${esc(a.os)} · user ${esc(a.user)} · score ${a.score.toFixed(2)}`)+
+`<div class="row" style="margin-bottom:16px">${sevTag(a.sev)}<span class="tag">${esc(a.tech)}</span><span class="tag">${esc(a.tactic)}</span><span class="tag">${esc(a.state)}</span><label class="sample" for="pick" style="margin-left:auto">Switch alert</label><select id="pick" class="btn">${alerts.map(x=>`<option value="${x.id}" ${x.id===sel?'selected':''}>${x.id} ${esc(x.name)}</option>`).join('')}</select></div>
+<div class="grid two"><div class="card"><h2>Timeline</h2><ul class="tl">${tl.map(([t,e])=>`<li><time>${t}</time><span>${esc(e)}</span></li>`).join('')}</ul></div>
+<div class="grid"><div class="card"><h2>Process tree</h2><pre class="tree">sshd (pid 811)
+ bash (pid 20412) user ${esc(a.user)}
+   ${esc(a.proc)} (pid 20433) frozen
+     ${esc(a.proc)} worker (pid 20434) frozen</pre></div>
+<div class="card"><h2>Why it scored ${a.score.toFixed(2)}</h2><div class="cov" style="grid-template-columns:minmax(0,1fr) 120px"><span>File write rate</span><div class="meter"><span style="width:92%;background:var(--crit)"></span></div></div><div class="cov" style="grid-template-columns:minmax(0,1fr) 120px"><span>Entropy change</span><div class="meter"><span style="width:88%;background:var(--crit)"></span></div></div><div class="cov" style="grid-template-columns:minmax(0,1fr) 120px"><span>Process rarity</span><div class="meter"><span style="width:75%;background:var(--high)"></span></div></div><div class="cov" style="grid-template-columns:minmax(0,1fr) 120px"><span>User baseline</span><div class="meter"><span style="width:40%;background:var(--emf)"></span></div></div></div></div></div>
+<div class="card" style="margin-top:16px"><h2>Your verdict</h2><p class="sub" style="margin:0 0 12px">Verdicts train the learning loop. They never change detection on their own.</p><div class="row">${['True positive','False positive','Benign, expected'].map(v=>`<button class="btn ${verdict[a.id]===v?'pri':''}" data-v="${v}">${v}</button>`).join('')}<a class="btn" href="#containment" style="display:inline-flex;align-items:center;text-decoration:none">Go to containment</a></div><p class="note" id="vnote">${verdict[a.id]?'Recorded: '+esc(verdict[a.id])+'. It will appear in the next learning review.':''}</p></div>`},
+containment(){return head('Containment','Every action is signed in your browser with your hardware key, then checked again by the agent before it acts.')+
+`<div class="grid">${props.map(p=>`<div class="prop"><div class="row" style="justify-content:space-between"><h3>${esc(p.title)}</h3><span class="tag">${esc(p.dev)}</span></div><div class="status">${esc(p.who)}. ${esc(p.why)}</div><div class="status">Approvals: ${p.state==='done'?p.need:p.state==='one'?1:0} of ${p.need}${p.state==='done'?' · <span class="ok">Signed and sent to agents</span>':''}</div><div class="row"><button class="btn pri" data-k="${p.id}" ${p.state==='done'||(p.state==='one'&&p.need===2)?'disabled':''}>${p.state==='one'?'Waiting for second approver':p.state==='done'?'Approved':'Approve with security key'}</button><button class="btn" data-r="${p.id}" ${p.state==='done'?'disabled':''}>Reject</button></div></div>`).join('')}</div>
+<p class="note">Active now: ledgerdb01 process tree frozen and network blocked since 09:41. Release also needs a signed approval.</p>`},
+coverage(){return head('ATT&CK coverage','Share of techniques in each tactic with a working detection, and with a replayed test proving it.')+
+`<div class="card">${cov.map(([n,d,t])=>`<div class="cov"><span>${n}</span><div class="meter" role="img" aria-label="${n}: ${d} percent detected, ${t} percent tested"><span style="width:${d}%;background:var(--emf)"></span><span style="width:${t}%;background:var(--pink)"></span></div><b style="text-align:right">${d}%</b></div>`).join('')}<div class="key"><span><i style="background:var(--emf)"></i>Detected and tested in the attack library</span><span><i style="background:var(--pink)"></i>Detection written, test still missing</span><span><i style="background:var(--panel);border:1px solid var(--line)"></i>No detection yet</span></div></div>
+<p class="note">Lowest coverage: Discovery and Lateral Movement. These are the next rules to build.</p>`},
+reports(){const rs=[['Weekly security posture','Every Monday 08:00','Security lead, CISO'],['Incident summary: ledgerdb01 ransomware','On demand','Leadership, insurer'],['SOC 2 evidence pack','Monthly','Auditor'],['PCI DSS control mapping','Quarterly','Compliance team'],['Alert export to SIEM','Streaming','SOC tooling']];
+return head('Reports and exports','Scheduled reports, evidence packs for auditors and raw exports.')+
+`<div class="scroll"><table class="stack"><thead><tr><th>Report</th><th>Schedule</th><th>For</th><th>Export</th></tr></thead><tbody>${rs.map(r=>`<tr><td><b>${r[0]}</b></td><td>${r[1]}</td><td>${r[2]}</td><td><div class="row"><button class="btn" data-x="PDF">PDF</button><button class="btn" data-x="CSV">CSV</button></div></td></tr>`).join('')}</tbody></table></div><p class="note" id="xnote">In the product these buttons download the file. In this mockup they only show this note.</p>`},
+learning(){const n=Object.keys(verdict).length;
+return head('Verdicts and learning','The model proposes changes as pull requests. Nothing merges without tests, the attack replay and a named approver.')+
+`<div class="grid kpis"><div class="kpi"><div class="v">${212+n}</div><div class="l">Verdicts this month</div></div><div class="kpi"><div class="v">8%</div><div class="l">False positive rate, down from 15%</div></div><div class="kpi"><div class="v">${learn.filter(l=>l.state==='open').length}</div><div class="l">Proposals waiting for review</div></div></div>
+<div class="grid" style="margin-top:16px">${learn.map(l=>`<div class="prop"><div class="row" style="justify-content:space-between"><h3>${esc(l.title)}</h3><span class="tag">${esc(l.kind)}</span></div><div class="status">Source: ${esc(l.src)}. Needs ${l.reviewers} approver${l.reviewers>1?'s':''}.</div><div class="checks">${l.checks.map(c=>`<span class="tag ${/missed/.test(c)?'warn':''}">${esc(c)}</span>`).join('')}</div><div class="row">${l.state==='blocked'?'<span class="warn">Blocked: it would miss a known attack</span>':l.state==='merged'?'<span class="ok">Approved, signed, rolling out to canary ring</span>':l.state==='half'?'<span class="status">Your approval recorded. Waiting for a second reviewer.</span>':l.state==='changes'?'<span class="status">Sent back to the model with your note.</span>':`<button class="btn pri" data-l="${l.id}">Approve</button><button class="btn" data-lr="${l.id}">Request changes</button>`}</div></div>`).join('')}</div>`},
+fleet(){return head('Fleet','Every device, its agent version and whether its sensors are reporting.')+
+`<div class="scroll"><table class="stack"><thead><tr><th>Device</th><th>Platform</th><th>Agent</th><th>Health</th><th>Last heartbeat</th></tr></thead><tbody>${devices.map(d=>`<tr><td><b>${d[0]}</b></td><td>${d[1]}</td><td>${d[2]}</td><td class="${/Healthy/.test(d[3])?'ok':/Silent|Contained/.test(d[3])?'warn':''}">${d[3]}</td><td>${d[4]}</td></tr>`).join('')}</tbody></table></div><p class="note">A silent agent raises its own alert, so switching Aegis off is never quiet.</p>`},
+changelog(){const v=[['Detection content 2027.01.2','Sample, live',['Added: rule for an exploited OpenSSL flaw from CISA KEV','Changed: beacon threshold for payments pool']],['v1.0.2','Sample, live',['Fixed: dropped events on busy hosts now raise an alert','Security: dependency patch from Trivy scan']],['v1.0.0 Fleet preview','Planned',['Added: central backend, dashboard, signed containment, Kubernetes DaemonSet']],['v0.2 Hardening','Planned',['Fixed: the ten defects from the review, including full path exemptions and cgroup freezing']],['v0.1.0','Released',['Added: Linux agent with ransomware and beacon detection, process freeze, network isolation, local dashboard']]];
+return head('Changelog','How Aegis is changing. The same record feeds the repo, the website and this panel.')+v.map((x,i)=>`<div class="ver ${i<2?'now':''}"><h3>${x[0]}</h3><span class="sample">${x[1]}</span><ul>${x[2].map(e=>`<li>${e}</li>`).join('')}</ul></div>`).join('')}};
+let route='overview';
+function draw(){nav.innerHTML=views.map(([k,l])=>`<a href="#${k}" ${k===route?'aria-current="page"':''}>${esc(l)}${k==='containment'?`<span class="n">${props.filter(p=>p.state!=='done'&&p.state!=='rejected').length}</span>`:''}</a>`).join('');main.innerHTML=R[route]();}
+function go(){const h=location.hash.slice(1);route=R[h]?h:'overview';draw();main.focus?.();}
+window.addEventListener('hashchange',go);
+const dlg=document.getElementById('keyDlg');let pending=null;
+document.getElementById('keyCancel').onclick=()=>{pending=null;dlg.close();};
+document.getElementById('keyOk').onclick=()=>{const p=props.find(x=>x.id===pending);if(p){p.state=p.need===2&&p.state!=='one'?'one':'done';}dlg.close();pending=null;draw();};
+main.addEventListener('click',e=>{const t=e.target.closest('button,tr.click');if(!t)return;const d=t.dataset;
+if(d.a){sel=d.a;location.hash='incident';return;}
+if(d.f){filt=d.f;draw();return;}
+if(d.v){verdict[sel]=d.v;draw();return;}
+if(d.k){pending=d.k;const p=props.find(x=>x.id===d.k);document.getElementById('keyText').textContent='Approve: '+p.title+'. Your key signs this action and the agent checks the signature before acting.';if(dlg.showModal)dlg.showModal();else document.getElementById('keyOk').click();return;}
+if(d.r){const p=props.find(x=>x.id===d.r);p.state='rejected';p.title+=' (rejected)';draw();return;}
+if(d.l){const l=learn.find(x=>x.id===d.l);l.state=l.reviewers>1?'half':'merged';draw();return;}
+if(d.lr){const l=learn.find(x=>x.id===d.lr);l.state='changes';draw();return;}
+if(d.x){document.getElementById('xnote').textContent=d.x+' export would download here. In this mockup nothing is downloaded.';}
+});
+main.addEventListener('change',e=>{if(e.target.id==='pick'){sel=e.target.value;draw();}});
+go();
+}
+</script>
+</body>
+</html>

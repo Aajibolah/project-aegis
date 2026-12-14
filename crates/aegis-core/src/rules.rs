@@ -10,6 +10,33 @@ pub enum RulesError {
     Parse(#[from] toml::de::Error),
     #[error("invalid rules: {0}")]
     Invalid(&'static str),
+    #[error("invalid rules: {0}")]
+    Migration(String),
+}
+
+/// A program that is never scored or contained.
+///
+/// It is matched on its full path as the kernel reports it, never on its file
+/// name alone, so a copy named `sshd` in a user folder is not exempt. The
+/// daemon also refuses entries that a non-root user could replace, and checks
+/// `sha256` when it is given.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct Exempt {
+    pub path: PathBuf,
+    /// Lowercase hex SHA-256 of the binary. Optional, because package updates
+    /// change it; when set, a binary with another hash is not exempt.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sha256: Option<String>,
+}
+
+impl Exempt {
+    pub fn path(path: &str) -> Self {
+        Self {
+            path: path.into(),
+            sha256: None,
+        }
+    }
 }
 
 /// Tunable policy. Defaults mirror `policy/default-rules.toml`.
@@ -25,11 +52,29 @@ pub struct Rules {
     pub streak_threshold: u32,
     /// Samples each model must learn before it may trigger anything.
     pub warmup_events: u64,
-    /// Length of the per-process sliding window.
+    /// Length of the per-process sliding window for file activity.
     pub window_ms: u64,
-    /// Executable names that are never contained.
-    pub exempt_processes: Vec<String>,
+    /// How long connection times are kept per destination when looking for
+    /// beacons. Longer finds slower beacons and costs more memory.
+    pub beacon_history_ms: u64,
+    /// Dropped sensor events per minute that open a "sensor blind" incident.
+    pub dropped_events_alert: u64,
+    /// Programs that are never scored or contained, by full path.
+    pub exempt: Vec<Exempt>,
 }
+
+/// Where common system services live on the major distributions. Entries that
+/// do not exist on a machine are ignored.
+const DEFAULT_EXEMPT: &[&str] = &[
+    "/usr/lib/systemd/systemd",
+    "/lib/systemd/systemd",
+    "/usr/lib/systemd/systemd-journald",
+    "/lib/systemd/systemd-journald",
+    "/usr/sbin/sshd",
+    "/usr/bin/dbus-daemon",
+    "/usr/bin/dbus-broker",
+    "/usr/local/bin/aegisd",
+];
 
 impl Default for Rules {
     fn default() -> Self {
@@ -41,23 +86,26 @@ impl Default for Rules {
             streak_threshold: 3,
             warmup_events: 2000,
             window_ms: 10_000,
-            exempt_processes: [
-                "systemd",
-                "init",
-                "sshd",
-                "aegisd",
-                "dbus-daemon",
-                "journald",
-                "systemd-journald",
-            ]
-            .map(String::from)
-            .to_vec(),
+            beacon_history_ms: 30 * 60 * 1000,
+            dropped_events_alert: 100,
+            exempt: DEFAULT_EXEMPT.iter().map(|p| Exempt::path(p)).collect(),
         }
     }
 }
 
 impl Rules {
     pub fn from_toml(text: &str) -> Result<Self, RulesError> {
+        // Give version 0.1.0 files a useful message rather than "unknown field".
+        if let Ok(table) = text.parse::<toml::Table>() {
+            if table.contains_key("exempt_processes") {
+                return Err(RulesError::Migration(
+                    "`exempt_processes` matched file names only, so any program named like a \
+                     system service escaped detection. Replace it with `[[exempt]]` entries \
+                     that give the full path (see policy/default-rules.toml)"
+                        .into(),
+                ));
+            }
+        }
         let rules: Rules = toml::from_str(text)?;
         rules.validate()?;
         Ok(rules)
@@ -80,26 +128,47 @@ impl Rules {
         if self.window_ms < 1000 {
             return Err(RulesError::Invalid("window_ms must be at least 1000"));
         }
+        if self.beacon_history_ms < self.window_ms || self.beacon_history_ms > 24 * 3_600_000 {
+            return Err(RulesError::Invalid(
+                "beacon_history_ms must be at least window_ms and at most 24 hours",
+            ));
+        }
+        if self.dropped_events_alert == 0 {
+            return Err(RulesError::Invalid(
+                "dropped_events_alert must be at least 1",
+            ));
+        }
+        for e in &self.exempt {
+            // Exempt paths name programs on the protected machine, which are
+            // Unix paths, so do not defer to the host operating system.
+            if !(e.path.is_absolute() || e.path.to_string_lossy().starts_with('/')) {
+                return Err(RulesError::Invalid("exempt paths must be absolute"));
+            }
+            if let Some(hash) = &e.sha256 {
+                let ok = hash.len() == 64
+                    && hash
+                        .bytes()
+                        .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b));
+                if !ok {
+                    return Err(RulesError::Invalid(
+                        "exempt sha256 must be 64 lowercase hex characters",
+                    ));
+                }
+            }
+        }
         Ok(())
     }
 
     pub fn tier_for(&self, score: f64) -> ThreatTier {
         if score >= self.tier3_at {
-            ThreatTier::Lockdown
+            ThreatTier::Suspend
         } else if score >= self.tier2_at {
-            ThreatTier::TransportWrap
+            ThreatTier::NetworkBlock
         } else if score >= self.tier1_at {
-            ThreatTier::ShadowQuarantine
+            ThreatTier::Alert
         } else {
             ThreatTier::Clean
         }
-    }
-
-    pub fn is_exempt(&self, binary: &Path) -> bool {
-        binary
-            .file_name()
-            .and_then(|n| n.to_str())
-            .is_some_and(|name| self.exempt_processes.iter().any(|e| e == name))
     }
 }
 
@@ -166,9 +235,28 @@ mod tests {
     fn tiers() {
         let r = Rules::default();
         assert_eq!(r.tier_for(0.49), ThreatTier::Clean);
-        assert_eq!(r.tier_for(0.50), ThreatTier::ShadowQuarantine);
-        assert_eq!(r.tier_for(0.75), ThreatTier::TransportWrap);
-        assert_eq!(r.tier_for(0.90), ThreatTier::Lockdown);
+        assert_eq!(r.tier_for(0.50), ThreatTier::Alert);
+        assert_eq!(r.tier_for(0.75), ThreatTier::NetworkBlock);
+        assert_eq!(r.tier_for(0.90), ThreatTier::Suspend);
+    }
+
+    #[test]
+    fn name_only_exemptions_are_refused_with_a_reason() {
+        let err = Rules::from_toml("exempt_processes = [\"sshd\"]").unwrap_err();
+        assert!(err.to_string().contains("full path"), "{err}");
+    }
+
+    #[test]
+    fn exemptions_need_absolute_paths_and_real_hashes() {
+        assert!(Rules::from_toml("[[exempt]]\npath = \"sshd\"").is_err());
+        assert!(
+            Rules::from_toml("[[exempt]]\npath = \"/usr/sbin/sshd\"\nsha256 = \"abc\"").is_err()
+        );
+        let ok = format!(
+            "[[exempt]]\npath = \"/usr/sbin/sshd\"\nsha256 = \"{}\"",
+            "a".repeat(64)
+        );
+        assert_eq!(Rules::from_toml(&ok).unwrap().exempt.len(), 1);
     }
 
     #[test]

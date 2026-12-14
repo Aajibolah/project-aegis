@@ -1,0 +1,17 @@
+<section id="l6-backend">
+<p class="eyebrow">Lesson 6 · The fleet backend · planned</p>
+<h2 class="t">What each backend part contributes</h2>
+<table class="tb a" style="--i:0">
+<tr><th style="width:20%">Component</th><th style="width:46%">Job</th><th style="width:34%">Suggested technology</th></tr>
+<tr><td><b>Agent gateway</b></td><td>Enrolment, connections, event intake, commands</td><td>Rust service, gRPC, mutual TLS</td></tr>
+<tr><td><b>Event bus</b></td><td>Buffer and fan out events between services</td><td>NATS JetStream; Kafka or Redpanda at scale</td></tr>
+<tr><td><b>Stream detection</b></td><td>Rules, sequences and anomaly scores across hosts</td><td>Same Rust detection crates as the agent</td></tr>
+<tr><td><b>Event store</b></td><td>Searchable history for investigations and reports</td><td>ClickHouse, shards and replicas</td></tr>
+<tr><td><b>Control database</b></td><td>Tenants, users, incidents, policies, audit trail</td><td>PostgreSQL with row level security</td></tr>
+<tr><td><b>Archive</b></td><td>Long term raw events and evidence</td><td>S3 compatible storage with retention tiers</td></tr>
+<tr><td><b>Keys and secrets</b></td><td>Per tenant keys, certificates, signing</td><td>Cloud KMS or Vault; HSM for the root</td></tr>
+<tr><td><b>Public API</b></td><td>REST, SIEM export, Slack, Teams, tickets</td><td>Stateless Rust or Go service</td></tr>
+</table>
+<p class="s a" style="--i:1">Every row carries a tenant ID enforced by the database, and every tenant has its own encryption key and quotas.</p>
+<aside>Use this table as a reference. The pattern to notice is that each part scales on its own: more gateways behind a load balancer, more bus partitions, more detection workers, more ClickHouse shards. None of them sits in the agent’s critical path. The suggested technologies are proposals in the roadmap; final choices depend on team size and the first customers.</aside>
+</section>

@@ -24,9 +24,9 @@ const routeFor = (f: Frame) => (f.fastPath ? [0, 1, LAST] : [0, 1, 2, 3, 4, LAST
 
 const tierText: Record<Tier, { name: string; color: string }> = {
   0: { name: "Clean", color: "text-signal" },
-  1: { name: "Tier 1: shadow quarantine", color: "text-tier1" },
-  2: { name: "Tier 2: transport wrap", color: "text-tier2" },
-  3: { name: "Tier 3: lockdown", color: "text-tier3" },
+  1: { name: "Tier 1: alert", color: "text-tier1" },
+  2: { name: "Tier 2: network block", color: "text-tier2" },
+  3: { name: "Tier 3: suspend", color: "text-tier3" },
 }
 const tierBg = ["bg-signal", "bg-tier1", "bg-tier2", "bg-tier3"]
 
@@ -37,7 +37,7 @@ function narrate(f: Frame, stage: number): string {
       return `The sensor catches ${f.event.syscall}: the process ${f.event.detail}.`
     case 1:
       return f.fastPath
-        ? "Cache hit. This process already has a policy, so it applies inline without waiting for analysis."
+        ? "Cache hit. This process already has a policy in force, so analysis is skipped."
         : "Cache miss. No policy for this process yet, so the event goes on to analysis."
     case 2:
       return "The event becomes eight normalized numbers, such as entropy, operation rate and burst ratio."
@@ -168,7 +168,7 @@ export function Workflow() {
               event {pos.event + 1}/{frames.length}
             </span>
             <Badge key={String(frame.fastPath)} variant="outline" className={cn("swap font-mono", frame.fastPath && "border-tier2/50 text-tier2")}>
-              {frame.fastPath ? "fast path: inline" : "slow path: analysis"}
+              {frame.fastPath ? "fast path: cached policy" : "slow path: analysis"}
             </Badge>
           </div>
 
@@ -237,7 +237,7 @@ export function Workflow() {
                   <span className={cn("mt-1.5 size-1.5 shrink-0 rounded-full", tierBg[f.state.tier])} />
                   <span className="w-20 shrink-0">{f.event.syscall}</span>
                   <span className="truncate text-muted-foreground">{f.event.detail}</span>
-                  <span className="ml-auto shrink-0 tabular-nums">{f.fastPath ? "inline" : f.score.toFixed(2)}</span>
+                  <span className="ml-auto shrink-0 tabular-nums">{f.fastPath ? "cached" : f.score.toFixed(2)}</span>
                 </li>
               ))}
               {log.length === 0 && <li className="text-muted-foreground">Waiting for the first event to finish…</li>}

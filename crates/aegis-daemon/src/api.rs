@@ -27,7 +27,7 @@ use axum::{
 use serde::Deserialize;
 use serde_json::json;
 
-use crate::engine::{Engine, UnlockError};
+use crate::engine::{Engine, IncidentKind, UnlockError};
 
 #[derive(rust_embed::RustEmbed)]
 #[folder = "../../dashboard/dist"]
@@ -41,7 +41,13 @@ pub struct Shared {
     /// Present in simulate mode only; feeds synthetic attacks into the engine.
     pub simulator: Option<SyncSender<SecurityEvent>>,
     pub started: Instant,
+    /// Unix milliseconds of the engine loop's last pass. It passes at least
+    /// every 200 ms, so an old value means the engine is stuck.
+    pub tick: AtomicU64,
 }
+
+/// How long the engine may go without a pass before it is reported stuck.
+pub const STALL_MS: u64 = 5_000;
 
 impl Shared {
     pub fn engine(&self) -> MutexGuard<'_, Engine> {
@@ -113,7 +119,22 @@ async fn authorize(State(app): State<App>, request: Request, next: Next) -> Resp
 
 async fn status(State(app): State<App>) -> Response {
     let engine = app.engine();
+    let tick_age = crate::unix_ms().saturating_sub(app.tick.load(Ordering::Relaxed));
+    let blind = engine
+        .incidents()
+        .iter()
+        .any(|i| i.kind == IncidentKind::SensorBlind && i.is_open());
+    let mut problems = Vec::new();
+    if tick_age > STALL_MS {
+        problems.push(format!("the engine has not run for {tick_age} ms"));
+    }
+    if blind {
+        problems.push("the sensors dropped events; see the sensor_blind incident".to_string());
+    }
     Json(json!({
+        "healthy": problems.is_empty(),
+        "problems": problems,
+        "engine_tick_age_ms": tick_age,
         "version": env!("CARGO_PKG_VERSION"),
         "platform": std::env::consts::OS,
         "machine_id": engine.machine_id(),
@@ -123,6 +144,8 @@ async fn status(State(app): State<App>) -> Response {
         "uptime_secs": app.started.elapsed().as_secs(),
         "events_total": engine.events_total,
         "events_dropped": app.dropped.load(Ordering::Relaxed),
+        "events_exempt": engine.exempt_events,
+        "exemptions": engine.exemptions(),
         "open_incidents": engine.incidents().iter().filter(|i| i.is_open()).count(),
         "warmup": {
             "filesystem": engine.warmup(Model::Filesystem),
@@ -276,6 +299,7 @@ mod tests {
             sensors: vec![],
             simulator: None,
             started: Instant::now(),
+            tick: AtomicU64::new(crate::unix_ms()),
         };
         (Arc::new(shared), keys)
     }

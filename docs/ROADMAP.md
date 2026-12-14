@@ -9,6 +9,7 @@ Ordered by what stands between the preview and something you can rely on. Backgr
 - Linux: rename and delete monitoring (kernel 5.17 or later). Bulk deletion alone never triggers containment.
 - Linux: one-script service install and removal, in dry run by default, tested under systemd in CI.
 - First tagged preview, `v0.1.0`, with downloads that CI installs on clean Linux machines before drafting.
+- Version 0.2.0, Phase A of the [capability review](planning/capability-review-and-security-roadmap.md): full path exemptions, beacons on common ports, sampled file contents and type checks, cgroup freezer suspension, early process groups against double fork escape, user identity on events, sensor blind alerts, keys made off the machine, tier renames.
 
 ## Next, in order
 
@@ -17,10 +18,10 @@ Ordered by what stands between the preview and something you can rely on. Backgr
 | 1 | Dry-run soak on real machines | Detection has only met synthetic behaviour | A week without unexplained incidents on at least two machines, within resource targets |
 | 2 | Tuning from the soak | Real workloads will find false positives | Per-path and per-binary exceptions an operator can add from an incident |
 | 3 | Test against realistic attack samples | Shows whether it works at all against real tradecraft | Recorded detection and false-positive rates from an isolated VM |
-| 4 | eBPF inline blocking | Today containment follows detection by a short delay | A contained process is denied inside the system call |
+| 4 | eBPF sensors and in kernel blocking, see [EBPF.md](EBPF.md) | Today containment follows detection by a short delay | A contained process is denied inside the system call |
 | 5 | Copy-on-write quarantine | Tier 1 only alerts today | Research spike passes and crash tests lose no data |
-| 6 | TPM-backed keys | Keys are files today | Recovery key can be sealed to the machine |
+| 6 | TPM-backed keys and a signed baseline | Keys are files and the baseline is unsigned today | Recovery key can be sealed to the machine and a tampered baseline is refused |
 
 ## Later
 
-Windows (needs a signed minifilter driver), then macOS (needs Apple's Endpoint Security entitlement).
+Windows (needs a signed minifilter driver), then macOS (needs Apple's Endpoint Security entitlement). The fleet backend and hosted console follow the [enterprise roadmap](planning/enterprise-roadmap-and-whitepaper.md).

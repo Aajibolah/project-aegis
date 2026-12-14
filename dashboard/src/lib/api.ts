@@ -1,4 +1,4 @@
-export type Tier = "clean" | "shadow_quarantine" | "transport_wrap" | "lockdown"
+export type Tier = "clean" | "alert" | "network_block" | "suspend"
 export type Mode = "dry_run" | "enforce"
 export type IncidentStatus = "observed" | "alert" | "contained" | "failed" | "released"
 
@@ -17,14 +17,29 @@ export interface Status {
   uptime_secs: number
   events_total: number
   events_dropped: number
+  events_exempt: number
+  exemptions: number
+  engine_tick_age_ms: number
+  healthy: boolean
+  problems: string[]
   open_incidents: number
   warmup: { filesystem: Warmup; network: Warmup }
 }
 
+export interface Identity {
+  uid: number | null
+  euid: number | null
+  session: number | null
+  cgroup: string | null
+  container: string | null
+}
+
 export interface Incident {
   id: string
+  kind: "process" | "sensor_blind"
   process: { pid: number; start_time: number }
   binary: string
+  identity: Identity
   tier: Tier
   status: IncidentStatus
   score: number

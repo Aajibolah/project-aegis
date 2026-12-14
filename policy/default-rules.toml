@@ -2,7 +2,7 @@
 
 # Scores below this are benign and train the baseline.
 benign_below = 0.35
-# Containment tiers by score.
+# Containment tiers by score: alert, network block, suspend.
 tier1_at = 0.50
 tier2_at = 0.75
 tier3_at = 0.90
@@ -11,8 +11,38 @@ tier3_at = 0.90
 streak_threshold = 3
 # Samples each model learns before it may trigger anything.
 warmup_events = 2000
-# Per-process sliding window in milliseconds.
+# Per-process sliding window for file activity, in milliseconds.
 window_ms = 10000
+# How long connection times are kept per destination when looking for
+# beacons (30 minutes). Beacons slower than about one per five minutes need more.
+beacon_history_ms = 1800000
+# Dropped sensor events per minute that open a "sensor blind" incident.
+dropped_events_alert = 100
 
-# Executable names that are never contained.
-exempt_processes = ["systemd", "init", "sshd", "aegisd", "dbus-daemon", "journald", "systemd-journald"]
+# Programs that are never scored or contained. They match on the full path the
+# kernel reports, never on the file name, and an entry is ignored if a non-root
+# user could replace the file or any folder above it. Add `sha256 = "..."` to
+# pin one build. Paths that do not exist on this machine are skipped.
+[[exempt]]
+path = "/usr/lib/systemd/systemd"
+
+[[exempt]]
+path = "/lib/systemd/systemd"
+
+[[exempt]]
+path = "/usr/lib/systemd/systemd-journald"
+
+[[exempt]]
+path = "/lib/systemd/systemd-journald"
+
+[[exempt]]
+path = "/usr/sbin/sshd"
+
+[[exempt]]
+path = "/usr/bin/dbus-daemon"
+
+[[exempt]]
+path = "/usr/bin/dbus-broker"
+
+[[exempt]]
+path = "/usr/local/bin/aegisd"

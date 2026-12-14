@@ -32,6 +32,46 @@ const INCIDENTS: &str = "incidents.json";
 const NONCES: &str = "nonces.json";
 const BASELINE: &str = "baseline.json";
 const QUEUE: usize = 8192;
+/// Version of the saved baseline. Version 0.2.0 changed the beacon and
+/// entropy features, so a baseline learned by 0.1.0 no longer fits.
+const BASELINE_FORMAT: u32 = 2;
+const DROP_WINDOW: Duration = Duration::from_secs(60);
+
+#[derive(serde::Serialize)]
+struct SavedBaseline<'a> {
+    format: u32,
+    detector: &'a Detector,
+}
+
+#[derive(serde::Deserialize)]
+struct LoadedBaseline {
+    format: u32,
+    detector: Detector,
+}
+
+/// The saved baseline, or `None` when there is none or it is from an older
+/// version, in which case the engine learns again from scratch.
+fn load_baseline(state: &StateDir) -> Result<Option<Detector>> {
+    let Some(value) = state.load_json::<serde_json::Value>(BASELINE)? else {
+        return Ok(None);
+    };
+    match value.get("format").and_then(serde_json::Value::as_u64) {
+        Some(f) if f == u64::from(BASELINE_FORMAT) => {
+            let loaded: LoadedBaseline = serde_json::from_value(value)
+                .with_context(|| format!("{} is damaged", state.file(BASELINE).display()))?;
+            debug_assert_eq!(loaded.format, BASELINE_FORMAT);
+            Ok(Some(loaded.detector))
+        }
+        found => {
+            tracing::warn!(
+                "discarding the saved baseline (format {}); this version measures beacons and \
+                 file contents differently, so the baseline is learned again during warm-up",
+                found.map_or_else(|| "1".to_string(), |f| f.to_string())
+            );
+            Ok(None)
+        }
+    }
+}
 
 pub struct Options {
     pub state: StateDir,
@@ -92,7 +132,11 @@ fn persist(shared: &Shared, state: &StateDir, simulate: bool, baseline: bool) {
         }
     }
     if let Some(d) = detector {
-        if let Err(e) = state.save_json(BASELINE, &d) {
+        let saved = SavedBaseline {
+            format: BASELINE_FORMAT,
+            detector: &d,
+        };
+        if let Err(e) = state.save_json(BASELINE, &saved) {
             tracing::error!("cannot save baseline: {e:#}");
         }
     }
@@ -106,7 +150,20 @@ fn engine_loop(
     stop: Arc<AtomicBool>,
 ) {
     let mut saved = Instant::now();
+    let threshold = shared.engine().rules().dropped_events_alert;
+    let mut window_start = Instant::now();
+    let mut window_base = shared.dropped.load(Ordering::Relaxed);
     while !stop.load(Ordering::Relaxed) {
+        shared.tick.store(crate::unix_ms(), Ordering::Relaxed);
+        let total = shared.dropped.load(Ordering::Relaxed);
+        let lost = total.saturating_sub(window_base);
+        if lost >= threshold {
+            let secs = window_start.elapsed().as_secs().max(1);
+            shared.engine().sensor_blind(lost, secs);
+            (window_start, window_base) = (Instant::now(), total);
+        } else if window_start.elapsed() >= DROP_WINDOW {
+            (window_start, window_base) = (Instant::now(), total);
+        }
         match events.recv_timeout(Duration::from_millis(200)) {
             Ok(event) => {
                 shared.engine().handle(&event);
@@ -169,6 +226,7 @@ pub async fn run(options: Options) -> Result<()> {
         tier1_blocks_network,
         machine_id: state.read_text("machine.id")?,
         operator_key: OperatorKeys::load_public(&state.file("operator.pub"))?,
+        verify_exemptions: !simulate,
     };
     // In dry run and simulation nothing on the system may change.
     let responder: Arc<dyn Responder> = match mode {
@@ -180,16 +238,24 @@ pub async fn run(options: Options) -> Result<()> {
     let saved: Option<Detector> = if simulate {
         None
     } else {
-        state.load_json(BASELINE)?
+        load_baseline(&state)?
     };
     let detector = saved.unwrap_or_else(|| Detector::new(rand::random()));
-    let mut engine = Engine::new(config, detector, responder);
+    let mut engine = Engine::new(config, detector, responder.clone());
     if simulate {
         pretrain(&mut engine);
     } else {
         let incidents: Vec<Incident> = state.load_json(INCIDENTS)?.unwrap_or_default();
         let nonces: UsedNonces = state.load_json(NONCES)?.unwrap_or_default();
         engine.restore(incidents, nonces);
+    }
+    if mode == Mode::Enforce {
+        // Tracking groups from a previous run that never led to containment.
+        match responder.sweep(&engine.contained()) {
+            Ok(0) => {}
+            Ok(n) => tracing::info!("removed {n} tracking group(s) left by an earlier run"),
+            Err(e) => tracing::warn!("cannot remove old tracking groups: {e}"),
+        }
     }
 
     // Bind before starting sensors so a busy port fails cleanly.
@@ -217,6 +283,7 @@ pub async fn run(options: Options) -> Result<()> {
         sensors,
         simulator: simulate.then_some(sender),
         started: Instant::now(),
+        tick: AtomicU64::new(crate::unix_ms()),
     });
     let worker = {
         let (shared, state, stop) = (shared.clone(), state.clone(), stop.clone());

@@ -1,0 +1,23 @@
+<section id="l8-flow">
+<p class="eyebrow">Lesson 8 · The learning loop · planned</p>
+<h2 class="t">How a model’s idea reaches production</h2>
+<div class="row" style="gap:0px; align-items:stretch">
+<p class="step a" style="--i:0"><b>1 Draft</b><br>model writes a change and its reasons</p>
+<x-connector style="width:32px; align-self:center"></x-connector>
+<p class="step a" style="--i:2"><b>2 Pull request</b><br>it cannot merge, sign or deploy</p>
+<x-connector style="width:32px; align-self:center"></x-connector>
+<p class="step a" style="--i:4"><b>3 Checks</b><br>tests, attack replay, false alarm replay, speed</p>
+<x-connector style="width:32px; align-self:center"></x-connector>
+<p class="step hot a" style="--i:6"><b>4 People</b><br>a named engineer approves; two for risky changes</p>
+<x-connector style="width:32px; align-self:center"></x-connector>
+<p class="step a" style="--i:8"><b>5 Sign</b><br>built and signed with release keys</p>
+<x-connector style="width:32px; align-self:center"></x-connector>
+<p class="step a" style="--i:10"><b>6 Rings</b><br>canary first, automatic rollback</p>
+</div>
+<p class="s a" style="--i:11; font-weight:600; color:#0B1A13">Two sample proposals from the dashboard mockup</p>
+<div class="cards c2">
+<div class="card green a" style="--i:12"><h3>New rule for an exploited OpenSSL flaw</h3><p>Source: CISA KEV and OSV feed update. Attack replay 413 of 413 with the new test. No change in false alarms.</p><p class="k">Result: one approver, then the canary ring</p></div>
+<div class="card red a" style="--i:13"><h3>Exempt a backup tool on ledgerdb01</h3><p>Source: model suggestion from 3 verdicts. Attack replay 411 of 412: the ransomware test is now missed.</p><p class="kw">Result: blocked, it would miss a known attack</p></div>
+</div>
+<aside>Follow one change through the six steps. The model only ever opens a pull request; it holds no keys. Automated checks replay the full attack library and a large set of normal activity, so a change that misses a known attack or adds false alarms fails before a person sees it. Changes to agent code, crypto, or anything that lowers detection or adds an exemption need two approvers. The red example shows the system protecting itself: a plausible exemption that would have hidden ransomware is blocked by the replay test.</aside>
+</section>

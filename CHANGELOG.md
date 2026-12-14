@@ -1,5 +1,9 @@
 # Changelog
 
+## 2026-12-14 15:25 WCAST
+
+- Updated the landing page for version 0.2.0: download links, install steps with keys made off the machine, full-path exemptions and key handling in the safeguards, roadmap and FAQ.
+
 ## 2026-12-14 15:10 WCAST
 
 - Added the version 0.2.0 release notes.

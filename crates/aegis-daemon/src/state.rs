@@ -14,6 +14,41 @@ use serde::{de::DeserializeOwned, Serialize};
 #[derive(Debug, Clone)]
 pub struct StateDir(pub PathBuf);
 
+/// Where the operator's keys come from at `init`.
+pub enum KeySource<'a> {
+    /// Public keys made elsewhere with `aegisd keygen`. The recovery key is
+    /// optional; without it `seal` is unavailable.
+    Provided {
+        operator_pub: &'a Path,
+        recovery_pub: Option<&'a Path>,
+    },
+    /// Make both key pairs here and write the secrets to `keys_out`, as
+    /// version 0.1.0 did. Meant for demos and tests.
+    GenerateHere { keys_out: &'a Path },
+}
+
+/// Makes operator and recovery key pairs in `dir`, which should be on a
+/// machine other than the one Aegis protects.
+pub fn generate_keys(dir: &Path) -> Result<()> {
+    create_private_dir(dir)?;
+    for name in [
+        "operator.key",
+        "operator.pub",
+        "recovery.key",
+        "recovery.pub",
+    ] {
+        if dir.join(name).exists() {
+            bail!(
+                "{} already exists; refusing to overwrite a key",
+                dir.join(name).display()
+            );
+        }
+    }
+    OperatorKeys::generate().save(&dir.join("operator.key"), &dir.join("operator.pub"))?;
+    RecoveryKeys::generate().save(&dir.join("recovery.key"), &dir.join("recovery.pub"))?;
+    Ok(())
+}
+
 fn random_hex(bytes: usize) -> String {
     let mut buf = vec![0u8; bytes];
     OsRng.fill_bytes(&mut buf);
@@ -39,18 +74,36 @@ impl StateDir {
         self.file("machine.id").exists()
     }
 
-    /// Creates identity, API token and operator keys. Secrets go to `keys_out`,
-    /// which the operator should move off this machine.
-    pub fn initialize(&self, keys_out: &Path) -> Result<()> {
+    /// Creates identity and API token and installs the operator's public
+    /// keys. Only public keys are needed here: a secret key on the machine it
+    /// protects could be used by an intruder to sign their own unlock.
+    pub fn initialize(&self, keys: KeySource<'_>) -> Result<()> {
         if self.is_initialized() {
             bail!("{} is already initialized", self.0.display());
         }
         create_private_dir(&self.0)?;
-        create_private_dir(keys_out)?;
-        OperatorKeys::generate()
-            .save(&keys_out.join("operator.key"), &self.file("operator.pub"))?;
-        RecoveryKeys::generate()
-            .save(&keys_out.join("recovery.key"), &self.file("recovery.pub"))?;
+        match keys {
+            KeySource::Provided {
+                operator_pub,
+                recovery_pub,
+            } => {
+                OperatorKeys::load_public(operator_pub)?;
+                fs::copy(operator_pub, self.file("operator.pub"))
+                    .with_context(|| format!("cannot copy {}", operator_pub.display()))?;
+                if let Some(recovery) = recovery_pub {
+                    RecoveryKeys::load_public(recovery)?;
+                    fs::copy(recovery, self.file("recovery.pub"))
+                        .with_context(|| format!("cannot copy {}", recovery.display()))?;
+                }
+            }
+            KeySource::GenerateHere { keys_out } => {
+                create_private_dir(keys_out)?;
+                OperatorKeys::generate()
+                    .save(&keys_out.join("operator.key"), &self.file("operator.pub"))?;
+                RecoveryKeys::generate()
+                    .save(&keys_out.join("recovery.key"), &self.file("recovery.pub"))?;
+            }
+        }
         write_private_file(&self.file("api.token"), random_hex(32).as_bytes())?;
         // Written last: its presence marks a complete initialization.
         fs::write(self.file("machine.id"), random_hex(16))?;
@@ -101,4 +154,50 @@ fn create_private_dir(path: &Path) -> Result<()> {
         fs::set_permissions(path, fs::Permissions::from_mode(0o700))?;
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn init_with_public_keys_leaves_no_secret_on_the_host() {
+        let offline = tempfile::tempdir().unwrap();
+        generate_keys(offline.path()).unwrap();
+        assert!(
+            generate_keys(offline.path()).is_err(),
+            "must not overwrite keys"
+        );
+
+        let host = tempfile::tempdir().unwrap();
+        let state = StateDir(host.path().join("state"));
+        state
+            .initialize(KeySource::Provided {
+                operator_pub: &offline.path().join("operator.pub"),
+                recovery_pub: Some(&offline.path().join("recovery.pub")),
+            })
+            .unwrap();
+        assert!(state.is_initialized());
+        let names: Vec<String> = fs::read_dir(&state.0)
+            .unwrap()
+            .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+            .collect();
+        assert!(!names.iter().any(|n| n.ends_with(".key")), "{names:?}");
+        assert!(state.file("operator.pub").exists());
+    }
+
+    #[test]
+    fn init_rejects_a_file_that_is_not_a_key() {
+        let dir = tempfile::tempdir().unwrap();
+        let bogus = dir.path().join("operator.pub");
+        fs::write(&bogus, "not a key").unwrap();
+        let state = StateDir(dir.path().join("state"));
+        assert!(state
+            .initialize(KeySource::Provided {
+                operator_pub: &bogus,
+                recovery_pub: None,
+            })
+            .is_err());
+        assert!(!state.is_initialized());
+    }
 }

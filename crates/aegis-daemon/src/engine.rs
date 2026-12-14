@@ -6,17 +6,28 @@ use std::{
     sync::Arc,
 };
 
-use aegis_core::{Model, ProcessKey, ProcessWindow, Rules, SecurityEvent, ThreatTier};
+use aegis_core::{
+    Model, ProcessIdentity, ProcessKey, ProcessWindow, Rules, SecurityEvent, ThreatTier,
+};
 use aegis_crypto::{TokenError, UnlockToken, UsedNonces, VerifyingKey};
 use aegis_ml::{Detector, Scores};
-use aegis_platform::Responder;
+use aegis_platform::{PlatformError, Responder};
 use dashmap::DashMap;
 use rand::{rngs::OsRng, RngCore};
 use serde::{Deserialize, Serialize};
 
+use crate::exempt::Exemptions;
+
 const EVENT_LOG: usize = 500;
 const IDLE_EVICT_MS: u64 = 10 * 60 * 1000;
 const MAX_TRACKED: usize = 20_000;
+/// Log lines kept per incident.
+const INCIDENT_LOG: usize = 50;
+/// Stands in for a process on incidents that are not about one.
+const NO_PROCESS: ProcessKey = ProcessKey {
+    pid: 0,
+    start_time: 0,
+};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -38,11 +49,26 @@ pub enum IncidentStatus {
     Released,
 }
 
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum IncidentKind {
+    /// A process scored as a threat.
+    #[default]
+    Process,
+    /// The sensors dropped events, so activity went unscored for a while.
+    SensorBlind,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Incident {
     pub id: String,
+    #[serde(default)]
+    pub kind: IncidentKind,
     pub process: ProcessKey,
     pub binary: PathBuf,
+    /// Who ran the process. Empty on incidents saved by version 0.1.0.
+    #[serde(default)]
+    pub identity: ProcessIdentity,
     pub tier: ThreatTier,
     pub status: IncidentStatus,
     pub score: f64,
@@ -114,6 +140,9 @@ pub struct EngineConfig {
     pub tier1_blocks_network: bool,
     pub machine_id: String,
     pub operator_key: VerifyingKey,
+    /// Check that exempt binaries are root owned and match their hash. Off
+    /// only in tests and the simulator, whose paths are not real files.
+    pub verify_exemptions: bool,
 }
 
 pub struct Engine {
@@ -128,9 +157,21 @@ pub struct Engine {
     released: HashSet<ProcessKey>,
     pub nonces: UsedNonces,
     records: VecDeque<Record>,
+    exemptions: Exemptions,
+    /// Processes given a group of their own at their first anomaly.
+    prepared: HashSet<ProcessKey>,
     pub events_total: u64,
+    pub exempt_events: u64,
     /// Set when incidents or nonces need saving.
     pub dirty: bool,
+}
+
+fn push_log(incident: &mut Incident, line: String) {
+    incident.log.push(line);
+    if incident.log.len() > INCIDENT_LOG {
+        let extra = incident.log.len() - INCIDENT_LOG;
+        incident.log.drain(..extra);
+    }
 }
 
 fn incident_id() -> String {
@@ -141,6 +182,7 @@ fn incident_id() -> String {
 
 impl Engine {
     pub fn new(config: EngineConfig, detector: Detector, responder: Arc<dyn Responder>) -> Self {
+        let exemptions = Exemptions::new(&config.rules.exempt, config.verify_exemptions);
         Self {
             config,
             detector,
@@ -151,7 +193,10 @@ impl Engine {
             released: HashSet::new(),
             nonces: UsedNonces::default(),
             records: VecDeque::new(),
+            exemptions,
+            prepared: HashSet::new(),
             events_total: 0,
+            exempt_events: 0,
             dirty: false,
         }
     }
@@ -159,7 +204,9 @@ impl Engine {
     /// Reloads saved incidents so containment is remembered across restarts.
     pub fn restore(&mut self, incidents: Vec<Incident>, nonces: UsedNonces) {
         for i in incidents {
-            if i.is_open() {
+            if i.kind != IncidentKind::Process {
+                // Not about a process, so nothing to contain or exempt.
+            } else if i.is_open() {
                 self.policies.insert(i.process, i.tier);
             } else {
                 self.released.insert(i.process);
@@ -216,7 +263,8 @@ impl Engine {
     }
 
     pub fn handle(&mut self, event: &SecurityEvent) -> Option<Record> {
-        if self.config.rules.is_exempt(&event.binary) {
+        if self.exemptions.is_exempt(&event.binary) {
+            self.exempt_events += 1;
             return None;
         }
         self.events_total += 1;
@@ -237,7 +285,7 @@ impl Engine {
                 last_seen_ms: 0,
             },
         });
-        let vector = tracked.window.observe(event, self.config.rules.window_ms);
+        let vector = tracked.window.observe(event, &self.config.rules);
         let scores = self.detector.evaluate(&vector, &self.config.rules);
         let rules = &self.config.rules;
         if !scores.warming_up {
@@ -251,6 +299,22 @@ impl Engine {
         tracked.view.score = scores.composite;
         tracked.view.events += 1;
         tracked.view.last_seen_ms = event.timestamp_ms;
+
+        // At the first anomalous score, give the process a group of its own,
+        // so children it starts later cannot escape containment by detaching.
+        if self.config.mode == Mode::Enforce
+            && !scores.warming_up
+            && scores.composite >= rules.tier1_at
+            && current.is_none()
+            && !self.released.contains(&key)
+            && self.prepared.insert(key)
+        {
+            match self.responder.prepare(key) {
+                Ok(note) if !note.is_empty() => tracing::info!(pid = key.pid, "{note}"),
+                Ok(_) | Err(PlatformError::Unsupported(_)) => {}
+                Err(e) => tracing::warn!(pid = key.pid, "cannot track process early: {e}"),
+            }
+        }
 
         let mut tier = current.unwrap_or(ThreatTier::Clean);
         let streak = tracked.view.streak;
@@ -286,24 +350,19 @@ impl Engine {
     fn open_incident(&self, key: ProcessKey) -> Option<&Incident> {
         self.incidents
             .values()
-            .find(|i| i.process == key && i.is_open())
+            .find(|i| i.kind == IncidentKind::Process && i.process == key && i.is_open())
     }
 
     fn escalate(&mut self, event: &SecurityEvent, tier: ThreatTier, score: f64) {
         let key = event.process;
         self.policies.insert(key, tier);
         let action = match tier {
-            ThreatTier::ShadowQuarantine if self.config.tier1_blocks_network => {
-                Some(ThreatTier::TransportWrap)
-            }
-            ThreatTier::ShadowQuarantine | ThreatTier::Clean => None,
+            ThreatTier::Alert if self.config.tier1_blocks_network => Some(ThreatTier::NetworkBlock),
+            ThreatTier::Alert | ThreatTier::Clean => None,
             other => Some(other),
         };
         let (status, note) = match (self.config.mode, action) {
-            (_, None) => (
-                IncidentStatus::Alert,
-                "tier 1: alert only (shadow quarantine is not implemented)".to_string(),
-            ),
+            (_, None) => (IncidentStatus::Alert, "tier 1: alert only".to_string()),
             (Mode::DryRun, Some(a)) => (
                 IncidentStatus::Observed,
                 format!("dry run: would apply {a:?}"),
@@ -322,8 +381,10 @@ impl Engine {
             .entry(id.clone())
             .or_insert_with(|| Incident {
                 id,
+                kind: IncidentKind::Process,
                 process: key,
                 binary: event.binary.clone(),
+                identity: event.identity.clone(),
                 tier,
                 status,
                 score,
@@ -338,8 +399,61 @@ impl Engine {
         if incident.status != IncidentStatus::Contained {
             incident.status = status;
         }
-        incident.log.push(note);
+        push_log(incident, note);
         self.dirty = true;
+    }
+
+    /// Opens, or adds to, an incident saying the sensors were overrun and
+    /// some activity was never scored. Attackers can cause this on purpose.
+    pub fn sensor_blind(&mut self, dropped: u64, window_secs: u64) {
+        let now = crate::unix_secs();
+        let note = format!(
+            "the sensors dropped {dropped} events in {window_secs} seconds; activity in that time was not scored"
+        );
+        tracing::error!("{note}");
+        let open = self
+            .incidents
+            .values_mut()
+            .find(|i| i.kind == IncidentKind::SensorBlind && i.is_open());
+        let incident = match open {
+            Some(i) => i,
+            None => {
+                let id = incident_id();
+                self.incidents.entry(id.clone()).or_insert(Incident {
+                    id,
+                    kind: IncidentKind::SensorBlind,
+                    process: NO_PROCESS,
+                    binary: PathBuf::from("aegis sensors"),
+                    identity: ProcessIdentity::default(),
+                    tier: ThreatTier::Alert,
+                    status: IncidentStatus::Alert,
+                    score: 0.0,
+                    opened_at: now,
+                    updated_at: now,
+                    log: Vec::new(),
+                })
+            }
+        };
+        incident.updated_at = now;
+        push_log(incident, note);
+        self.dirty = true;
+    }
+
+    /// Processes whose containment must survive a restart.
+    pub fn contained(&self) -> Vec<ProcessKey> {
+        self.incidents
+            .values()
+            .filter(|i| {
+                i.kind == IncidentKind::Process
+                    && i.is_open()
+                    && matches!(i.status, IncidentStatus::Contained | IncidentStatus::Failed)
+            })
+            .map(|i| i.process)
+            .collect()
+    }
+
+    pub fn exemptions(&self) -> usize {
+        self.exemptions.len()
     }
 
     /// Releases an incident on the strength of a signed token.
@@ -350,9 +464,19 @@ impl Engine {
             .get(&request.incident_id)
             .filter(|i| i.is_open())
             .ok_or(UnlockError::UnknownIncident)?;
-        let (key, status) = (incident.process, incident.status);
+        let (key, status, kind) = (incident.process, incident.status, incident.kind);
         self.nonces.consume(&request, now)?;
         self.dirty = true;
+        if kind == IncidentKind::SensorBlind {
+            let incident = self
+                .incidents
+                .get_mut(&request.incident_id)
+                .expect("checked above");
+            incident.status = IncidentStatus::Released;
+            incident.updated_at = now;
+            push_log(incident, "acknowledged by signed operator token".into());
+            return Ok(incident.clone());
+        }
         // A failed containment may have been partly applied, so release it too.
         if matches!(status, IncidentStatus::Contained | IncidentStatus::Failed)
             && self.config.mode == Mode::Enforce
@@ -361,10 +485,16 @@ impl Engine {
                 Ok(()) | Err(aegis_platform::PlatformError::Gone(_)) => {}
                 Err(e) => return Err(UnlockError::Release(e.to_string())),
             }
+            self.prepared.remove(&key);
         } else if status == IncidentStatus::Contained {
             return Err(UnlockError::Release(
                 "containment is active; restart the daemon with --enforce to release it".into(),
             ));
+        }
+        if self.prepared.remove(&key) && self.config.mode == Mode::Enforce {
+            if let Err(e) = self.responder.forget(key) {
+                tracing::warn!(pid = key.pid, "cannot remove tracking group: {e}");
+            }
         }
         self.policies.remove(&key);
         self.released.insert(key);
@@ -378,22 +508,35 @@ impl Engine {
             .expect("checked above");
         incident.status = IncidentStatus::Released;
         incident.updated_at = now;
-        incident
-            .log
-            .push("released by signed operator token".into());
+        push_log(incident, "released by signed operator token".into());
         Ok(incident.clone())
     }
 
     fn evict(&mut self, now_ms: u64) {
         let policies = &self.policies;
+        // A beacon is judged over beacon_history_ms, so an idle process is
+        // kept at least that long or slow beacons would never be seen.
         let limit = if self.processes.len() > MAX_TRACKED {
             30_000
         } else {
-            IDLE_EVICT_MS
+            IDLE_EVICT_MS.max(self.config.rules.beacon_history_ms)
         };
+        let mut gone = Vec::new();
         self.processes.retain(|k, t| {
-            policies.contains_key(k) || now_ms.saturating_sub(t.view.last_seen_ms) < limit
+            let keep =
+                policies.contains_key(k) || now_ms.saturating_sub(t.view.last_seen_ms) < limit;
+            if !keep {
+                gone.push(*k);
+            }
+            keep
         });
+        for key in gone {
+            if self.prepared.remove(&key) && self.config.mode == Mode::Enforce {
+                if let Err(e) = self.responder.forget(key) {
+                    tracing::debug!(pid = key.pid, "cannot remove tracking group: {e}");
+                }
+            }
+        }
     }
 }
 
@@ -401,16 +544,15 @@ impl Engine {
 pub(crate) mod tests {
     use super::*;
     use aegis_crypto::OperatorKeys;
-    use aegis_platform::{
-        simulate::{scenario, Background, Scenario},
-        PlatformError,
-    };
+    use aegis_platform::simulate::{scenario, Background, Scenario};
     use rand::{rngs::StdRng, SeedableRng};
     use std::sync::Mutex;
 
     #[derive(Default)]
     pub struct Spy {
         pub calls: Mutex<Vec<(u32, Option<ThreatTier>)>>,
+        pub prepared: Mutex<Vec<u32>>,
+        pub forgotten: Mutex<Vec<u32>>,
         pub fail: bool,
     }
 
@@ -427,6 +569,14 @@ pub(crate) mod tests {
             self.calls.lock().unwrap().push((p.pid, None));
             Ok(())
         }
+        fn prepare(&self, p: ProcessKey) -> Result<String, PlatformError> {
+            self.prepared.lock().unwrap().push(p.pid);
+            Ok(String::new())
+        }
+        fn forget(&self, p: ProcessKey) -> Result<(), PlatformError> {
+            self.forgotten.lock().unwrap().push(p.pid);
+            Ok(())
+        }
     }
 
     pub fn trained(mode: Mode, spy: Arc<Spy>, keys: &OperatorKeys, seed: u64) -> (Engine, u64) {
@@ -440,6 +590,7 @@ pub(crate) mod tests {
             tier1_blocks_network: false,
             machine_id: "host".into(),
             operator_key: keys.signing.verifying_key(),
+            verify_exemptions: false,
         };
         let mut engine = Engine::new(config, Detector::new(seed), spy);
         let mut rng = StdRng::seed_from_u64(seed);
@@ -474,7 +625,7 @@ pub(crate) mod tests {
             let ransom = play(&mut engine, Scenario::Ransomware, now + 1000);
             assert_eq!(
                 ransom.last().unwrap().tier,
-                ThreatTier::Lockdown,
+                ThreatTier::Suspend,
                 "seed {seed}"
             );
             assert!(ransom.last().unwrap().fast_path);
@@ -489,7 +640,7 @@ pub(crate) mod tests {
 
             let beacon = play(&mut engine, Scenario::Beacon, now + 10_000);
             assert!(
-                beacon.last().unwrap().tier >= ThreatTier::TransportWrap,
+                beacon.last().unwrap().tier >= ThreatTier::NetworkBlock,
                 "seed {seed}: {:?}",
                 beacon.last()
             );
@@ -501,7 +652,7 @@ pub(crate) mod tests {
             let renamer = play(&mut engine, Scenario::Renamer, now + 120_000);
             assert_eq!(
                 renamer.last().unwrap().tier,
-                ThreatTier::Lockdown,
+                ThreatTier::Suspend,
                 "seed {seed}: {:?}",
                 renamer.last()
             );
@@ -572,5 +723,115 @@ pub(crate) mod tests {
         let (mut second, _) = trained(Mode::Enforce, Arc::default(), &keys, 9);
         second.restore(first.incidents(), first.nonces.clone());
         assert!(second.handle(events.last().unwrap()).unwrap().fast_path);
+    }
+
+    #[test]
+    fn evasions_from_the_review_are_caught() {
+        for seed in [1, 2, 3, 4, 5] {
+            let keys = OperatorKeys::generate();
+            let spy = Arc::new(Spy::default());
+            let (mut engine, now) = trained(Mode::Enforce, spy.clone(), &keys, seed);
+
+            // A copy named like a system service is not exempt any more.
+            let masquerade = play(&mut engine, Scenario::Masquerade, now + 1000);
+            assert!(!masquerade.is_empty(), "seed {seed}: /tmp/sshd was exempt");
+            assert_eq!(
+                masquerade.last().unwrap().tier,
+                ThreatTier::Suspend,
+                "seed {seed}: {:?}",
+                masquerade.last()
+            );
+
+            // Encryption past a readable start, keeping file names.
+            let intermittent = play(&mut engine, Scenario::Intermittent, now + 30_000);
+            assert!(
+                intermittent.last().unwrap().tier >= ThreatTier::NetworkBlock,
+                "seed {seed}: {:?}",
+                intermittent.last()
+            );
+
+            // A jittered beacon on port 443.
+            let https = play(&mut engine, Scenario::HttpsBeacon, now + 60_000);
+            assert!(
+                https.last().unwrap().tier >= ThreatTier::NetworkBlock,
+                "seed {seed}: {:?}",
+                https.last()
+            );
+        }
+    }
+
+    #[test]
+    fn a_process_gets_its_own_group_before_it_is_contained() {
+        let keys = OperatorKeys::generate();
+        let spy = Arc::new(Spy::default());
+        let (mut engine, now) = trained(Mode::Enforce, spy.clone(), &keys, 3);
+        assert!(spy.prepared.lock().unwrap().is_empty());
+        let records = play(&mut engine, Scenario::Ransomware, now + 1000);
+        let pid = records[0].pid;
+        let prepared = spy.prepared.lock().unwrap().clone();
+        assert_eq!(prepared.iter().filter(|p| **p == pid).count(), 1);
+        assert!(spy
+            .calls
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|(p, t)| *p == pid && t.is_some()));
+    }
+
+    #[test]
+    fn dry_run_never_prepares() {
+        let keys = OperatorKeys::generate();
+        let spy = Arc::new(Spy::default());
+        let (mut engine, now) = trained(Mode::DryRun, spy.clone(), &keys, 3);
+        play(&mut engine, Scenario::Ransomware, now + 1000);
+        assert!(spy.prepared.lock().unwrap().is_empty());
+    }
+
+    #[test]
+    fn dropped_events_open_one_sensor_blind_incident() {
+        let keys = OperatorKeys::generate();
+        let (mut engine, _) = trained(Mode::Enforce, Arc::default(), &keys, 3);
+        engine.sensor_blind(150, 60);
+        engine.sensor_blind(400, 30);
+        let blind: Vec<_> = engine
+            .incidents()
+            .into_iter()
+            .filter(|i| i.kind == IncidentKind::SensorBlind)
+            .collect();
+        assert_eq!(blind.len(), 1);
+        assert_eq!(blind[0].log.len(), 2);
+        assert!(engine.contained().is_empty());
+
+        let token = UnlockToken::issue(&keys.signing, &blind[0].id, "host", 500, 60);
+        assert_eq!(
+            engine.unlock(&token, 500).unwrap().status,
+            IncidentStatus::Released
+        );
+        engine.sensor_blind(120, 60);
+        let open = engine
+            .incidents()
+            .into_iter()
+            .filter(|i| i.kind == IncidentKind::SensorBlind && i.is_open())
+            .count();
+        assert_eq!(open, 1);
+    }
+
+    #[test]
+    fn incidents_record_who_ran_the_process() {
+        let keys = OperatorKeys::generate();
+        let (mut engine, now) = trained(Mode::Enforce, Arc::default(), &keys, 3);
+        play(&mut engine, Scenario::Ransomware, now + 1000);
+        let incident = &engine.incidents()[0];
+        assert_eq!(incident.identity.uid, Some(1000));
+        assert!(incident.identity.cgroup.is_some());
+    }
+
+    #[test]
+    fn version_one_incidents_still_load() {
+        let old = r#"{"id":"inc-1","process":{"pid":5,"start_time":9},"binary":"/tmp/x",
+            "tier":"lockdown","status":"contained","score":0.9,"opened_at":1,"updated_at":2,"log":[]}"#;
+        let incident: Incident = serde_json::from_str(old).unwrap();
+        assert_eq!(incident.tier, ThreatTier::Suspend);
+        assert_eq!(incident.kind, IncidentKind::Process);
     }
 }

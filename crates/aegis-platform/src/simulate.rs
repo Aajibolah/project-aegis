@@ -6,7 +6,7 @@ use std::{
     sync::atomic::{AtomicU32, Ordering},
 };
 
-use aegis_core::{EventKind, ProcessKey, SecurityEvent, ThreatTier};
+use aegis_core::{EventKind, ProcessIdentity, ProcessKey, SecurityEvent, ThreatTier};
 use rand::Rng;
 
 use crate::{PlatformError, Responder};
@@ -18,6 +18,12 @@ pub enum Scenario {
     Renamer,
     Beacon,
     Spike,
+    /// Encrypts parts of documents in place and keeps their names.
+    Intermittent,
+    /// Calls home over HTTPS every two seconds with 25 percent jitter.
+    HttpsBeacon,
+    /// Ransomware started from a copy named like a system service.
+    Masquerade,
 }
 
 impl Scenario {
@@ -27,6 +33,9 @@ impl Scenario {
             "renamer" => Some(Self::Renamer),
             "beacon" => Some(Self::Beacon),
             "spike" => Some(Self::Spike),
+            "intermittent" => Some(Self::Intermittent),
+            "https-beacon" => Some(Self::HttpsBeacon),
+            "masquerade" => Some(Self::Masquerade),
             _ => None,
         }
     }
@@ -48,6 +57,13 @@ fn event(process: ProcessKey, at: u64, binary: &str, kind: EventKind) -> Securit
         ppid: 1,
         timestamp_ms: at,
         binary: binary.into(),
+        identity: ProcessIdentity {
+            uid: Some(1000),
+            euid: Some(1000),
+            session: Some(2),
+            cgroup: Some("/user.slice/user-1000.slice/session-2.scope".into()),
+            container: None,
+        },
         kind,
     }
 }
@@ -104,6 +120,7 @@ impl Background {
                 path: format!("/home/demo/work/file{}.{ext}", self.counter % 500).into(),
                 entropy: rng.gen_range(3.8..5.8),
                 bytes: rng.gen_range(200..40_000),
+                magic_mismatch: false,
             }
         };
         event(key, at, binary, kind)
@@ -125,6 +142,7 @@ pub fn scenario(kind: Scenario, start: u64) -> Vec<SecurityEvent> {
                         path,
                         entropy: 7.97,
                         bytes: 90_000,
+                        magic_mismatch: true,
                     },
                 )
             })
@@ -155,6 +173,55 @@ pub fn scenario(kind: Scenario, start: u64) -> Vec<SecurityEvent> {
                 )
             })
             .collect(),
+        Scenario::Intermittent => (0..40)
+            .map(|i| {
+                event(
+                    p,
+                    start + i * 60,
+                    "/tmp/.cache/indexer",
+                    EventKind::FileWrite {
+                        path: format!("/home/demo/documents/report{i}.pdf").into(),
+                        entropy: 7.6,
+                        bytes: 900_000,
+                        magic_mismatch: i % 3 != 0,
+                    },
+                )
+            })
+            .collect(),
+        Scenario::HttpsBeacon => {
+            // Fixed jitter pattern within plus or minus 25 percent.
+            const JITTER: [i64; 8] = [-400, 250, -100, 480, -300, 50, 350, -450];
+            let mut at = start;
+            (0..16)
+                .map(|i| {
+                    at = (at as i64 + 2000 + JITTER[i % JITTER.len()]) as u64;
+                    event(
+                        p,
+                        at,
+                        "/home/demo/.local/bin/updater",
+                        EventKind::NetConnect {
+                            addr: "203.0.113.80".parse().expect("literal"),
+                            port: 443,
+                        },
+                    )
+                })
+                .collect()
+        }
+        Scenario::Masquerade => (0..40)
+            .map(|i| {
+                event(
+                    p,
+                    start + i * 60,
+                    "/tmp/sshd",
+                    EventKind::FileWrite {
+                        path: format!("/home/demo/documents/budget{i}.xlsx").into(),
+                        entropy: 7.98,
+                        bytes: 70_000,
+                        magic_mismatch: true,
+                    },
+                )
+            })
+            .collect(),
         Scenario::Spike => vec![event(
             p,
             start,
@@ -163,6 +230,7 @@ pub fn scenario(kind: Scenario, start: u64) -> Vec<SecurityEvent> {
                 path: "/home/demo/backup.tar.zst".into(),
                 entropy: 7.99,
                 bytes: 5_000_000,
+                magic_mismatch: false,
             },
         )],
     }
@@ -179,5 +247,9 @@ impl Responder for SimulatedResponder {
 
     fn release(&self, _process: ProcessKey) -> Result<(), PlatformError> {
         Ok(())
+    }
+
+    fn prepare(&self, process: ProcessKey) -> Result<String, PlatformError> {
+        Ok(format!("simulated tracking group for pid {}", process.pid))
     }
 }

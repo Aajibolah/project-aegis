@@ -2,9 +2,9 @@ import type { IncidentStatus, Tier } from "./api"
 
 export const tiers: Record<Tier, { label: string; text: string; bg: string }> = {
   clean: { label: "Clean", text: "text-signal", bg: "bg-signal" },
-  shadow_quarantine: { label: "Tier 1", text: "text-tier1", bg: "bg-tier1" },
-  transport_wrap: { label: "Tier 2", text: "text-tier2", bg: "bg-tier2" },
-  lockdown: { label: "Tier 3", text: "text-tier3", bg: "bg-tier3" },
+  alert: { label: "Alert", text: "text-tier1", bg: "bg-tier1" },
+  network_block: { label: "Network block", text: "text-tier2", bg: "bg-tier2" },
+  suspend: { label: "Suspend", text: "text-tier3", bg: "bg-tier3" },
 }
 
 export const statusText: Record<IncidentStatus, string> = {

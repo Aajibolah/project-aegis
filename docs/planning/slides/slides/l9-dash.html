@@ -1,0 +1,24 @@
+<section id="l9-dash">
+<p class="eyebrow">Lesson 9 · The dashboard · planned, see the clickable mockup</p>
+<h2 class="t">The console: what each screen is for</h2>
+<div class="cards c5">
+<div class="card a" style="--i:0; padding:22px"><h3>Overview</h3><p>Are we OK right now?</p></div>
+<div class="card a" style="--i:1; padding:22px"><h3>Fleet</h3><p>A silent agent is itself an alert.</p></div>
+<div class="card a" style="--i:2; padding:22px"><h3>Alerts</h3><p>The analyst’s daily queue.</p></div>
+<div class="card a" style="--i:3; padding:22px"><h3>Incident</h3><p>Timeline, process tree, evidence.</p></div>
+<div class="card a" style="--i:4; padding:22px"><h3>Contain</h3><p>Approve with a hardware key.</p></div>
+<div class="card a" style="--i:5; padding:22px"><h3>Coverage</h3><p>ATT&amp;CK techniques with tests.</p></div>
+<div class="card a" style="--i:6; padding:22px"><h3>Reports</h3><p>For leaders and auditors.</p></div>
+<div class="card a" style="--i:7; padding:22px"><h3>Rules</h3><p>Reviewed like code, staged rollout.</p></div>
+<div class="card a" style="--i:8; padding:22px"><h3>Learning</h3><p>Verdicts and proposed changes.</p></div>
+<div class="card a" style="--i:9; padding:22px"><h3>Settings</h3><p>Sign on, roles, integrations.</p></div>
+</div>
+<table class="tb a" style="--i:10">
+<tr><th style="width:24%">Role</th><th style="width:76%">What they come for</th></tr>
+<tr><td>SOC analyst</td><td>Work alerts, investigate, propose containment, record verdicts</td></tr>
+<tr><td>Security lead or CISO</td><td>Posture, trends and coverage; approves high impact containment</td></tr>
+<tr><td>IT or platform admin</td><td>Enrol devices, push upgrades, fix unhealthy agents</td></tr>
+<tr><td>Auditor</td><td>Read only evidence that controls ran and actions were approved</td></tr>
+</table>
+<aside>Open the clickable dashboard mockup alongside this slide. Each screen answers one question for one role. Two ideas carry over from the design rules: a silent or tampered agent shows up as an alert on the Fleet screen, and containment approval asks for a hardware key in the browser. The local dashboard inside each agent stays as a break glass view when the central backend cannot be reached. Today v0.1.0 has that local dashboard only: incidents, events and unlock by token, on loopback with a bearer token.</aside>
+</section>

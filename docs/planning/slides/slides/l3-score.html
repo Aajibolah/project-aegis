@@ -1,0 +1,15 @@
+<section id="l3-score">
+<p class="eyebrow">Lesson 3 · Deciding · built today</p>
+<h2 class="t">A high score is not enough: Aegis also needs a risk sign</h2>
+<p class="lead a" style="--i:0; width:1560px">Behaviour that is only unusual is capped below containment. To act, the window must also show one of these concrete signs.</p>
+<div class="cards c3">
+<div class="card a" style="--i:1"><h3>Ransomware sign</h3><p>3 or more writes that look encrypted, or 3 or more documents renamed to unknown extensions. Deleting files alone is never enough.</p></div>
+<div class="card a" style="--i:2"><h3>Beacon sign</h3><p>4 or more evenly spaced connections to one external address on an uncommon port.</p></div>
+<div class="card a" style="--i:3"><h3>Flood sign</h3><p>60 or more connections, at least half of them on unusual ports.</p></div>
+</div>
+<div class="cards c2">
+<div class="card green a" style="--i:4"><h3>Two models score 0 to 1</h3><p>Half Space Trees and Welford variance trackers, one set for files and one for network. Each learns from 2,000 benign samples first and never learns from a risky window.</p></div>
+<div class="card green a" style="--i:5"><h3>A streak of three, and no going back</h3><p>Three anomalous events in a row from the same process trigger the tier for that score. Tiers only go up until an operator releases them.</p></div>
+</div>
+<aside>This is the heart of the design and the reason Aegis has few false alarms. Anomaly models find unusual behaviour, but unusual is not the same as dangerous: a developer compiling code is unusual too. So Aegis needs two things together: an anomaly score and a concrete risk sign. Then it needs persistence, three anomalous events in a row, so a single odd moment does not trigger anything. The models are protected from poisoning: they learn only from benign scores, they need 2,000 samples before acting, and they never learn from a window that showed a risk sign.</aside>
+</section>

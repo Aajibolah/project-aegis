@@ -1,0 +1,11 @@
+<section id="l2-sensors">
+<p class="eyebrow">Lesson 2 · Sensors</p>
+<h2 class="t">What Aegis can see today, and what it misses</h2>
+<div class="cards c2">
+<div class="card a" style="--i:0"><h3>File sensor</h3><p><span class="k">How:</span> fanotify tells Aegis when a file is closed after writing, renamed or deleted on watched mounts. It measures entropy, how random the bytes look, from the first 64 KB.</p><p><span class="kw">Misses:</span> renames and deletes need kernel 5.17 or later. Only the first 64 KB is sampled, so intermittent encryption can slip by.</p></div>
+<div class="card a" style="--i:1"><h3>Network sensor</h3><p><span class="k">How:</span> polls /proc/net/tcp and tcp6 every 250 ms for new outbound TCP connections and maps each socket to the process that owns it.</p><p><span class="kw">Misses:</span> TCP only. Connections shorter than 250 ms can be missed. No DNS, no UDP, no bytes sent, and no user on any event.</p></div>
+</div>
+<div class="card amber a" style="--i:2"><h3>Planned for v0.5: eBPF sensors in the kernel</h3><p>Process launch with user, command line and parent; TCP and UDP with byte counts; DNS queries; reads of sensitive files; module loads; privilege changes. Every event gains user, session, container and binary hash. fanotify and /proc polling stay as a fallback for kernels without BPF.</p></div>
+<p class="tag built a" style="--i:3">Built today: both sensors work and are tested on a real kernel in CI</p>
+<aside>A detector can only be as good as what it sees. Today Aegis sees two things: file activity through fanotify, and new outbound TCP connections by polling the kernel’s connection tables. That is enough for ransomware sweeps and beacons, which are the two attack shapes it targets. It is not enough for identity, insider or lateral movement attacks, because events do not carry a user and the network view is partial. That is why the roadmap makes eBPF the telemetry foundation before adding new detections.</aside>
+</section>

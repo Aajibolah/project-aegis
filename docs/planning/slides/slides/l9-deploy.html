@@ -1,0 +1,25 @@
+<section id="l9-deploy">
+<p class="eyebrow">Lesson 9 · Deploying · planned</p>
+<h2 class="t">Four ways to run it, one codebase</h2>
+<table class="tb a" style="--i:0">
+<tr><th style="width:22%">Model</th><th style="width:32%">Who runs the backend</th><th style="width:46%">Fits</th></tr>
+<tr><td><b>SaaS</b></td><td>Aegis, in a region per customer</td><td>Most companies, fastest start</td></tr>
+<tr><td><b>Self hosted</b></td><td>Customer, on EKS, AKS or GKE</td><td>Banks and fintech who want data in their own account</td></tr>
+<tr><td><b>On prem</b></td><td>Customer, on their own servers</td><td>Regulated firms, government, data centres</td></tr>
+<tr><td><b>Air gapped</b></td><td>Customer, with no internet link</td><td>Defence and critical infrastructure; updates carried in</td></tr>
+</table>
+<p class="s a" style="--i:1; font-weight:600; color:#0B1A13">How a fleet is rolled out and upgraded</p>
+<div class="row" style="gap:0px; align-items:stretch">
+<p class="step a" style="--i:2"><b>1 Enrol</b><br>one time token per group</p>
+<x-connector style="width:40px; align-self:center"></x-connector>
+<p class="step a" style="--i:3"><b>2 Observe</b><br>detect only while baselines form</p>
+<x-connector style="width:40px; align-self:center"></x-connector>
+<p class="step a" style="--i:4"><b>3 Canary</b><br>about 1 percent of machines</p>
+<x-connector style="width:40px; align-self:center"></x-connector>
+<p class="step a" style="--i:5"><b>4 Early adopters</b><br>then health checks again</p>
+<x-connector style="width:40px; align-self:center"></x-connector>
+<p class="step hot a" style="--i:6"><b>5 Everyone</b><br>with automatic stop and rollback</p>
+</div>
+<p class="tag built a" style="--i:7">Built today: install.sh sets up a systemd service in dry run; one dashboard per machine over an SSH tunnel</p>
+<aside>All four models run the same code; what changes is who holds the keys, where the data sits and how updates arrive. That keeps one product to test instead of four. The rollout steps mirror today’s dry run idea at fleet scale: new agents only observe while their baselines form, and every upgrade moves through rings that stop themselves if crash rate, CPU or dropped events rise. The backend supports the current and two previous agent versions so customers are never forced into same day upgrades.</aside>
+</section>

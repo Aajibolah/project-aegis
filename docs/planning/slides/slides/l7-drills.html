@@ -1,0 +1,11 @@
+<section id="l7-drills">
+<p class="eyebrow">Lesson 7 · Failover and recovery · top row planned, bottom row built</p>
+<h2 class="t">Recovery is practised, not assumed</h2>
+<div class="cards c3">
+<div class="card a" style="--i:0"><h3>Backups</h3><p>Database snapshots every 15 minutes and a full backup daily, copied to a separate account that the main account cannot delete.</p><p>Event archive with versioning and object lock.</p></div>
+<div class="card a" style="--i:1"><h3>Safe rollouts</h3><p>Updates go to a canary ring of about 1 percent first. A rise in crashes, CPU or dropped events pauses the rollout.</p><p>Agents keep the previous signed version and roll back on command or on repeated failure.</p></div>
+<div class="card a" style="--i:2"><h3>Drills</h3><p>Each quarter the backend is restored from backup into a clean environment, and the real recovery time is measured against the target.</p><p>Release 1 cannot ship until a drill meets the targets.</p></div>
+</div>
+<div class="card green a" style="--i:3"><h3>What already recovers in v0.1.0</h3><p>Incidents, used nonces and the learned baseline are saved atomically to /var/lib/aegis: written, synced, then renamed. Containment survives a daemon restart, and the uninstaller refuses to run while processes are still contained.</p></div>
+<aside>A recovery target that has never been tested is a guess. The plan makes recovery something the team practises: backups that an attacker who controls the main account still cannot delete, rollouts that stop themselves when health drops, and a restore drill every quarter. Point out that the single machine version already does the basics right: its files are written atomically, so a crash midway never leaves a half written incident or nonce file.</aside>
+</section>

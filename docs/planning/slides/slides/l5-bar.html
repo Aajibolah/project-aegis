@@ -1,0 +1,13 @@
+<section id="l5-bar">
+<p class="eyebrow">Lesson 5 · The threat bar</p>
+<h2 class="t">Who Aegis is designed to stop</h2>
+<table class="tb a" style="--i:0">
+<tr><th style="width:22%">Attacker</th><th style="width:30%">Typical tools and access</th><th style="width:33%">Target for Aegis</th><th style="width:15%">From</th></tr>
+<tr><td><b>Opportunist</b></td><td>Exploit kits, scanners, VPN, phishing kits</td><td>Stopped automatically, no analyst needed</td><td>Release 1</td></tr>
+<tr><td><b>Organised criminal group</b></td><td>Ransomware kits, stolen logins, built in system tools</td><td>Detected and contained within minutes, before encryption or theft spreads</td><td>Release 1 on Linux, 2 across Windows</td></tr>
+<tr><td><b>Malicious insider</b></td><td>Valid account, trusted device, knows the network</td><td>Flagged against their own baseline; big actions need a second person</td><td>Release 2</td></tr>
+<tr style="background:#FFE3E8"><td><b>Skilled persistent attacker</b></td><td>Custom tools, kernel access, tries to blind the agent</td><td>Tampering detected and reported off the machine; keys out of reach</td><td>Release 3</td></tr>
+</table>
+<div class="card green a" style="--i:1"><h3>The honest goal</h3><p>No product is unbreakable, and a vendor that says so is not being straight. The goal is that beating Aegis takes skill, time and money, that every attempt leaves evidence, and that one broken piece never hands over the whole fleet.</p></div>
+<aside>This slide answers your brief directly: you do not want a tool that someone with a laptop, a few automated tools and a VPN can beat. That attacker is the opportunist in the first row, and Release 1 is designed to stop them automatically. The bar rises with each release until Release 3 targets skilled persistent attackers who try to blind or disable the agent. The table is a design target from the roadmap, not a claim about v0.1.0. Nation states with unlimited budgets are not a promise, but the same design choices raise their cost too.</aside>
+</section>

@@ -1,0 +1,15 @@
+<section id="l5-rules" class="dk">
+<p class="eyebrow">Lesson 5 · The threat bar · planned</p>
+<h2 class="t">Seven design rules that raise the cost of an attack</h2>
+<div class="cards c4">
+<div class="card a" style="--i:0"><h3>No single point of trust</h3><p>A stolen admin password, a hacked backend or one bad agent each fail on their own.</p></div>
+<div class="card a" style="--i:1"><h3>Tamper evidence</h3><p>A signed heartbeat from every agent. Silence or dropped events raise an alert, so blinding an agent is loud.</p></div>
+<div class="card a" style="--i:2"><h3>Self protection</h3><p>The operating system guards agent files and keys. Stopping the agent needs an uninstall token.</p></div>
+<div class="card a" style="--i:3"><h3>Attestation</h3><p>Measured boot and TPM reports tell a clean machine from one with a modified kernel.</p></div>
+<div class="card a" style="--i:4"><h3>Defence in depth</h3><p>Endpoint, network, identity and cloud signals check each other. Hiding from one sensor shows up in another.</p></div>
+<div class="card a" style="--i:5"><h3>Least privilege</h3><p>Each backend service gets only what it needs, with secrets from a vault rather than files.</p></div>
+<div class="card a" style="--i:6"><h3>Supply chain integrity</h3><p>Reproducible builds, signed artefacts, a bill of materials and dependency scanning.</p></div>
+<div class="card a" style="--i:7"><h3>Proven each release</h3><p>Attack replay library, quarterly purple team, external red team, bug bounty from Release 2.</p></div>
+</div>
+<aside>Each rule answers a specific attacker move. If an attacker steals one password, they still cannot contain or release machines without a hardware key. If they become root on one machine and kill the agent, the missing heartbeat is noticed on the backend. If they hide from the file sensor, network or identity signals may still catch them. And none of this is taken on trust: every release replays the full attack library, and any drop in detection blocks the release.</aside>
+</section>

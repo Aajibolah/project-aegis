@@ -1,0 +1,11 @@
+<section id="l3-window">
+<p class="eyebrow">Lesson 3 · Deciding</p>
+<h2 class="t">Each process gets a short memory</h2>
+<p class="lead a" style="--i:0; width:1500px">Every event updates a sliding window for its process: 10 seconds for files, 60 seconds for network. The window is keyed by process ID plus start time, so a reused PID cannot inherit someone else’s history.</p>
+<div class="cards c2">
+<div class="card a" style="--i:1"><h3>File features</h3><p>Mean entropy of written files</p><p>Write rate</p><p>Share of writes that look encrypted</p><p>Share of destructive actions, such as deletes and renames</p></div>
+<div class="card a" style="--i:2"><h3>Network features</h3><p>Connection rate</p><p>Share of connections to the same destination</p><p>Timing regularity, how evenly spaced they are</p><p>Share of connections on unusual ports</p></div>
+</div>
+<p class="tag built a" style="--i:3">Built today: aegis-core features.rs, unit tested</p>
+<aside>Think of the window as a short memory per process. Instead of judging one event alone, Aegis looks at what this process has done in the last few seconds. The window is turned into a short list of numbers called a feature vector. For files, the key signal is entropy: encrypted data looks random, so its entropy is close to 8 bits per byte, while normal documents are lower. For network, the key signal is regularity: malware that phones home every 60 seconds produces evenly spaced connections, which people browsing do not.</aside>
+</section>

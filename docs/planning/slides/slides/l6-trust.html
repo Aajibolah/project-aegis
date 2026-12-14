@@ -1,0 +1,22 @@
+<section id="l6-trust">
+<p class="eyebrow">Lesson 6 · Chain of trust · planned for v1.0 and v1.5</p>
+<h2 class="t">Containment stays signed from the browser to the agent</h2>
+<div class="row" style="gap:0px; align-items:stretch">
+<p class="step a" style="--i:0"><b>1 Propose</b><br>an analyst asks to freeze or isolate</p>
+<x-connector style="width:40px; align-self:center"></x-connector>
+<p class="step a" style="--i:2"><b>2 Approve</b><br>an approver touches a hardware key</p>
+<x-connector style="width:40px; align-self:center"></x-connector>
+<p class="step a" style="--i:4"><b>3 Carry</b><br>the backend passes on the signed approval</p>
+<x-connector style="width:40px; align-self:center"></x-connector>
+<p class="step hot a" style="--i:6"><b>4 Verify</b><br>the agent checks the signature itself</p>
+<x-connector style="width:40px; align-self:center"></x-connector>
+<p class="step a" style="--i:8"><b>5 Act</b><br>freeze or isolate, then report back</p>
+</div>
+<div class="cards c3">
+<div class="card red a" style="--i:9"><h3>If the backend is hacked</h3><p>It cannot freeze, isolate or release machines on its own, because it never holds an approver’s key.</p></div>
+<div class="card a" style="--i:10"><h3>Two person rule</h3><p>Isolating many devices, disabling a rule or changing who can approve needs a second approver.</p></div>
+<div class="card a" style="--i:11"><h3>Machines prove who they are</h3><p>One time enrolment token, then a device certificate with its key in the TPM where possible, and mutual TLS on every connection.</p></div>
+</div>
+<p class="s a" style="--i:12; width:1560px">Policy, rule packs and agent updates are signed by keys in an HSM. Agents refuse anything unsigned, older than what they run, or signed by a revoked key. Root keys are made offline and split between named custodians.</p>
+<aside>This is the enterprise version of the signed unlock token from lesson 4. The browser asks for a WebAuthn hardware key or passkey; the approval is signed in the browser and checked again on the agent. That means the most valuable target, the backend, cannot be turned against the fleet. Post quantum readiness follows the same pattern: hybrid X25519 plus ML KEM for key exchange and hybrid Ed25519 plus ML DSA for signatures, so an attacker would have to break both.</aside>
+</section>

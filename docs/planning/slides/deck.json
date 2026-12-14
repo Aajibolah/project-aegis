@@ -1,0 +1,19 @@
+{"v":5,"createdOnFiles":{"v":1,"at":"2026-12-13T18:04:19Z"},"lists":"css","format":{"v":1,"shared":["project/deck.css"]},"title":"How Project Aegis works","cover":"cover",
+"order":["cover","course","l1-intro","l1-flow","l2-sensors","l3-window","l3-score","l3-attack","l4-tiers","l4-unlock","l5-gaps","l5-bar","l5-rules","l6-arch","l6-backend","l6-trust","l7-rule","l7-cut","l7-table","l7-drills","l8-sources","l8-flow","l8-guards","l9-deploy","l9-dash","timeline","recap"],
+"sections":{
+"intro":{"description":"What this course covers and how to read built versus planned.","start":"cover"},
+"l1":{"description":"Lesson 1: the big picture of how one machine is protected.","start":"l1-intro"},
+"l2":{"description":"Lesson 2: the sensors and what they can and cannot see.","start":"l2-sensors"},
+"l3":{"description":"Lesson 3: how Aegis turns activity into a score and a decision.","start":"l3-window"},
+"l4":{"description":"Lesson 4: containment tiers and the signed release.","start":"l4-tiers"},
+"l5":{"description":"Lesson 5: today’s weak spots and the threat bar.","start":"l5-gaps"},
+"l6":{"description":"Lesson 6: the planned fleet backend and chain of trust.","start":"l6-arch"},
+"l7":{"description":"Lesson 7: failover, recovery time and data loss.","start":"l7-rule"},
+"l8":{"description":"Lesson 8: the learning loop with human review.","start":"l8-sources"},
+"l9":{"description":"Lesson 9: deployment models, rollout and the dashboard.","start":"l9-deploy"},
+"wrap":{"description":"The release path and a final self check.","start":"timeline"}},
+"faces":{
+"space-grotesk":{"family":"Space Grotesk","href":"https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@400..700&display=swap"},
+"inter":{"family":"Inter","href":"https://fonts.googleapis.com/css2?family=Inter:wght@400;600&display=swap"},
+"jetbrains-mono":{"family":"JetBrains Mono","href":"https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;600&display=swap"}},
+"designSystems":[]}

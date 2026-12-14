@@ -1,0 +1,28 @@
+<section id="l7-cut">
+<p class="eyebrow">Lesson 7 · Worked example · planned for v0.5 and v0.8</p>
+<h2 class="t">Watch a network cut, and the recovery</h2>
+<!-- Agent 0,30,460,260  Backend 1204,30,460,260  line y=160 ; pills 642,80,380 ; buffer 532,250,600,200 ; blocks top 350 ; local pill 0,330,460 -->
+<div style="position:relative; width:1664px; height:460px">
+<svg aria-label="Events flow from agent to backend; the link drops at 2 seconds; the agent buffers events and keeps protecting; at 5 seconds the link returns and buffered events are sent" style="position:absolute; left:0; top:0" width="1664" height="460" viewBox="0 0 1664 460">
+<path d="M460 160 L1204 160" fill="none" stroke="#7C9A8C" stroke-width="6"/>
+<path d="M460 160 L1204 160" fill="none" stroke="#B3122A" stroke-width="6" stroke-dasharray="16 12" opacity="0"><set attributeName="opacity" to="1" begin="2s"/><set attributeName="opacity" to="0" begin="5s"/></path>
+<circle cx="440" cy="160" r="12" fill="#00A86B"><animateMotion dur="1s" begin="0s" repeatCount="2" path="M0 0 L784 0"/></circle>
+<circle cx="440" cy="160" r="12" fill="#00A86B"><animateMotion dur="1s" begin="0.5s" repeatCount="1.5" path="M0 0 L784 0"/></circle>
+<circle cx="440" cy="160" r="12" fill="#00A86B"><animateMotion dur="0.9s" begin="5.2s" repeatCount="3" path="M0 0 L784 0"/></circle>
+<circle cx="440" cy="160" r="12" fill="#00A86B"><animateMotion dur="0.9s" begin="5.5s" repeatCount="3" path="M0 0 L784 0"/></circle>
+<circle cx="440" cy="160" r="12" fill="#00A86B"><animateMotion dur="0.9s" begin="5.8s" repeatCount="3" path="M0 0 L784 0"/></circle>
+</svg>
+<p class="nd hot" style="left:0px; top:30px; width:460px; height:260px; padding-top:70px"><b>Agent on payapi03</b><br>keeps scoring and containing with no backend</p>
+<p class="nd" style="left:1204px; top:30px; width:460px; height:260px; padding-top:70px"><b>Backend</b><br>fleet view, cross machine detection, storage</p>
+<p class="nd" style="left:532px; top:250px; width:600px; height:200px"><b>Disk buffer</b>, encrypted, 72 hours</p>
+<div class="at" style="--t:2600ms; position:absolute; left:582px; top:350px; width:100px; height:56px; border-radius:8px; background:#00A86B"></div>
+<div class="at" style="--t:3100ms; position:absolute; left:722px; top:350px; width:100px; height:56px; border-radius:8px; background:#00A86B"></div>
+<div class="at" style="--t:3600ms; position:absolute; left:862px; top:350px; width:100px; height:56px; border-radius:8px; background:#00A86B"></div>
+<div class="at" style="--t:4100ms; position:absolute; left:1002px; top:350px; width:100px; height:56px; border-radius:8px; background:#00A86B"></div>
+<p class="tag warn at" style="--t:2000ms; position:absolute; left:642px; top:80px; width:380px; box-sizing:border-box; text-align:center">Link down at 2 s</p>
+<p class="tag built at" style="--t:5000ms; position:absolute; left:642px; top:80px; width:380px; box-sizing:border-box; text-align:center">Back at 5 s, buffer sent</p>
+<p class="tag warn at" style="--t:3400ms; position:absolute; left:0px; top:330px; width:460px; box-sizing:border-box">Local alert and containment at 3.5 s, no backend needed</p>
+</div>
+<p class="lead a" style="--i:2">Recovery time on reconnect: instant. Data loss: none within the 72 hour buffer.</p>
+<aside>Play this slide and narrate it. From 0 to 2 seconds, events flow normally. At 2 seconds the network link breaks. Nothing about protection changes: the agent still scores every process and still contains, as the local alert at 3.5 seconds shows. Its events go into an encrypted buffer on its own disk, 72 hours by default. At 5 seconds the link returns and the buffered events are sent, so the backend’s history has no gap. The buffer and heartbeat are planned for v0.5, the backend for v0.8.</aside>
+</section>

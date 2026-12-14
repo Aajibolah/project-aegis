@@ -9,6 +9,8 @@ import { cn } from "@/lib/utils"
 import { Workflow } from "@/sections/workflow"
 
 const REPO = "https://github.com/Aajibolah/project-aegis"
+const VERSION = "0.2.0"
+const DOWNLOAD = `${REPO}/releases/download/v${VERSION}`
 
 const tiers = [
   { range: "0.50 – 0.74", name: "Alert", color: "bg-tier1", body: "Alerts you, or optionally blocks new connections. Copy-on-write quarantine is planned and not built yet." },
@@ -19,22 +21,25 @@ const tiers = [
 const guardrails = [
   ["Three strikes", "One odd event never triggers containment. It takes a streak from the same process."],
   ["Poisoning gate", "Only low-scoring events update the baseline, which makes it harder for an attack to teach itself as normal."],
-  ["Protected paths", "System directories and lock files can never be sealed, and core system processes are never contained."],
+  ["Protected paths", "System directories and lock files can never be sealed."],
+  ["Exemptions by full path", "A program is skipped only by its full path, only while root owns it and nobody else can replace it, and optionally only while its hash matches. A fake \"sshd\" in a user folder gets no pass."],
+  ["Keys stay with you", "Secret keys are made on your own computer. The protected machine only holds the public halves, so an intruder cannot sign their own unlock."],
   ["Dry run first", "Dry run is the default. It records what Aegis would have done without changing anything."],
   ["Signed unlock", "Releasing containment takes an Ed25519 signature from your operator key."],
 ]
 
 const roadmap = [
-  ["Done", "Preview", "Anomaly engine, dashboard, and on Linux: write, rename, delete and network monitoring with suspension, signed unlock and a one-script service install."],
+  ["Done", "Preview, version 0.2.0", "Anomaly engine, dashboard, and on Linux: write, rename, delete and network monitoring, freezing that cannot be undone by a signal, signed unlock, a one-script install, and the fixes from the first security review."],
   ["Next", "Quiet watching", "Week-long watch-only runs on real machines, then fixes for false alarms."],
   ["Then", "Proven and deeper", "Tuning, tests against realistic attacks, eBPF inline blocking, quarantine and TPM-backed keys."],
   ["Later", "Windows and macOS", "Depends on driver signing and Apple's Endpoint Security entitlement."],
 ]
 
 const faq = [
-  ["Can I run it today?", "As an early preview. Try simulate mode anywhere, or run it in dry run on Linux. It has not been proven against real malware, so do not rely on it for protection."],
+  ["Can I run it today?", "As an early preview, version 0.2.0. Try simulate mode anywhere, or run it in dry run on Linux. It has not been proven against real malware, so do not rely on it for protection."],
   ["Do you host anything?", "No. The daemon runs and decides on your own machine. There is no Aegis cloud, account or telemetry endpoint."],
-  ["Who holds the keys?", "You do. Keys are generated at setup. Move the secret halves off the protected machine."],
+  ["Who holds the keys?", "You do. Make them on your own computer with aegisd keygen and copy only the two public files to the protected machine."],
+  ["Upgrading from 0.1.0?", "Read the migration notes first. New keys are made off the machine, exemptions now use full paths, and the learned baseline starts again."],
   ["Does it replace antivirus or EDR?", "No. It is meant as an extra containment layer for behaviour that looks like an attack in progress."],
 ]
 
@@ -72,7 +77,7 @@ export default function App() {
         <div className="mx-auto max-w-5xl px-5 pt-24 pb-20 sm:pt-32">
           <Reveal>
             <Badge variant="outline" className="gap-2 py-1">
-              <span className="size-1.5 rounded-full bg-tier1" /> Early preview · open source
+              <span className="size-1.5 rounded-full bg-tier1" /> Early preview · version {VERSION} · open source
             </Badge>
           </Reveal>
           <Reveal delay={60}>
@@ -85,7 +90,7 @@ export default function App() {
           </Reveal>
           <Reveal delay={180} className="mt-8 flex flex-wrap gap-3">
             <Button asChild size="lg"><a href="#workflow">See how it works <ArrowDown /></a></Button>
-            <Button asChild size="lg" variant="outline"><a href={`${REPO}/releases`}><Download /> Download preview</a></Button>
+            <Button asChild size="lg" variant="outline"><a href={`${REPO}/releases/tag/v${VERSION}`}><Download /> Download {VERSION}</a></Button>
             <Button asChild size="lg" variant="ghost"><a href={`${REPO}/blob/main/docs/SCOPE.md`}><BookOpen /> Read the scope</a></Button>
           </Reveal>
         </div>
@@ -121,19 +126,38 @@ export default function App() {
           </dl>
         </Section>
 
-        <Section id="self-host" title="Self-hosted by design" lead="Nothing of ours sits in the loop. Detection, decisions and keys stay on the machine being protected.">
-          <Reveal>
-            <Card className="gap-4 px-6 sm:flex-row sm:items-start">
-              <Server className="size-5 shrink-0 text-signal" />
-              <div className="min-w-0 text-sm">
-                <p className="font-medium">Try it with synthetic events</p>
-                <pre className="mt-3 overflow-x-auto rounded-lg bg-background p-4 font-mono text-xs leading-6">{`git clone ${REPO}
-cd project-aegis/dashboard && npm ci && npm run build
-cd .. && cargo run --release -- daemon --simulate`}</pre>
-                <p className="mt-3 text-muted-foreground">Needs Rust and Node. Simulate mode runs on any OS; live monitoring and enforcement are Linux only.</p>
-              </div>
-            </Card>
-          </Reveal>
+        <Section id="self-host" title="Self-hosted by design" lead="Nothing of ours sits in the loop. Detection and decisions happen on the machine being protected, and the secret keys stay with you.">
+          <div className="grid gap-4 lg:grid-cols-2">
+            <Reveal>
+              <Card className="h-full gap-4 px-6 sm:flex-row sm:items-start">
+                <Server className="size-5 shrink-0 text-signal" />
+                <div className="min-w-0 text-sm">
+                  <p className="font-medium">Install on Linux, watch-only</p>
+                  <pre className="mt-3 overflow-x-auto rounded-lg bg-background p-4 font-mono text-xs leading-6">{`# your own computer: make the keys
+./aegisd keygen --out aegis-keys
+
+# the protected machine: copy only the .pub files
+curl -LO ${DOWNLOAD}/aegisd-v${VERSION}-x86_64-unknown-linux-gnu.tar.gz
+mkdir aegis && tar -xzf aegisd-v${VERSION}-*.tar.gz -C aegis
+sudo ./aegis/install.sh \\
+  --operator-pub operator.pub \\
+  --recovery-pub recovery.pub --watch /home`}</pre>
+                  <p className="mt-3 text-muted-foreground">Needs systemd and kernel 5.17 or later. <a className="underline underline-offset-4" href={`${REPO}/releases/tag/v${VERSION}`}>Full steps and checksums</a>.</p>
+                </div>
+              </Card>
+            </Reveal>
+            <Reveal delay={60}>
+              <Card className="h-full gap-4 px-6 sm:flex-row sm:items-start">
+                <Download className="size-5 shrink-0 text-signal" />
+                <div className="min-w-0 text-sm">
+                  <p className="font-medium">Try it with pretend events, anywhere</p>
+                  <pre className="mt-3 overflow-x-auto rounded-lg bg-background p-4 font-mono text-xs leading-6">{`# unpack the file for your system, then
+./aegisd daemon --simulate`}</pre>
+                  <p className="mt-3 text-muted-foreground">Touches nothing. Works on Linux, macOS and Windows; live monitoring and enforcement are Linux only. The Windows and macOS programs are not code-signed, so your system may warn you.</p>
+                </div>
+              </Card>
+            </Reveal>
+          </div>
         </Section>
 
         <Section title="Roadmap">

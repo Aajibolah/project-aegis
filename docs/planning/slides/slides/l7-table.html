@@ -1,0 +1,16 @@
+<section id="l7-table">
+<p class="eyebrow">Lesson 7 · Failover and recovery · targets for the SaaS edition</p>
+<h2 class="t">What happens when each part fails</h2>
+<table class="tb a" style="--i:0">
+<tr><th style="width:22%">What fails</th><th style="width:38%">What keeps working, then what happens</th><th style="width:20%">Recovery time</th><th style="width:20%">Data loss</th></tr>
+<tr><td>One backend server</td><td>Everything; traffic moves, Kubernetes replaces it</td><td>Under 1 minute</td><td>None</td></tr>
+<tr><td>Whole SaaS region</td><td>Agents protect locally; standby region takes over</td><td>Under 1 hour</td><td>Under 5 minutes of events</td></tr>
+<tr><td>Bus or database node</td><td>Replicas take over; node rebuilt from replicas</td><td>Under 5 minutes</td><td>None</td></tr>
+<tr><td>Agent to backend link</td><td>Full local protection; events buffered on disk</td><td>Instant on reconnect</td><td>None within 72 hours</td></tr>
+<tr><td>Agent process crash</td><td>Watchdog restarts it; crash report is signed</td><td>Under 5 seconds</td><td>Events in memory</td></tr>
+<tr><td>Bad agent update</td><td>Rollout pauses; agents roll back to the kept version</td><td>Under 15 minutes per ring</td><td>None</td></tr>
+<tr style="background:#FFE3E8"><td>Signing key stolen</td><td>Agents keep the last good policy; key revoked, fleet re signed</td><td>Under 24 hours</td><td>None</td></tr>
+</table>
+<p class="s a" style="--i:1; width:1560px">Self hosted customers choose a single site, cheaper with slower recovery, or two sites, dearer with faster recovery.</p>
+<aside>Read each row as a small story: what broke, what still works, how long until normal, and how much data is at risk. Notice that the agent is the only part whose crash can lose any events at all, and only those still in memory. The signing key row is the slowest because recovery needs the offline root key and named custodians, by design. These are targets for the planned SaaS edition, to be proven by quarterly recovery drills.</aside>
+</section>

@@ -9,7 +9,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use aegis_core::ProcessKey;
+use aegis_core::{ProcessIdentity, ProcessKey};
 
 use crate::{procfs, EventSink, PlatformError};
 
@@ -24,6 +24,22 @@ pub(crate) struct ProcessInfo {
     pub key: ProcessKey,
     pub ppid: u32,
     pub binary: PathBuf,
+    pub identity: ProcessIdentity,
+}
+
+/// User, login session, cgroup and container of a process. Missing files
+/// leave a field empty rather than failing the event.
+pub(crate) fn identity(pid: u32) -> ProcessIdentity {
+    let read = |name: &str| fs::read_to_string(format!("/proc/{pid}/{name}")).ok();
+    let ids = read("status").and_then(|t| procfs::parse_status_ids(&t));
+    let cgroup = read("cgroup").and_then(|t| procfs::parse_cgroup(&t));
+    ProcessIdentity {
+        uid: ids.map(|i| i.0),
+        euid: ids.map(|i| i.1),
+        session: read("sessionid").and_then(|t| procfs::parse_session(&t)),
+        container: cgroup.as_deref().and_then(procfs::container_id),
+        cgroup,
+    }
 }
 
 pub(crate) fn stat(pid: u32) -> Option<procfs::Stat> {
@@ -44,6 +60,7 @@ pub(crate) fn process_info(pid: u32) -> Option<ProcessInfo> {
         },
         ppid: s.ppid,
         binary,
+        identity: identity(pid),
     })
 }
 

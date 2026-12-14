@@ -1,0 +1,11 @@
+<section id="l1-intro" class="dk">
+<p class="eyebrow">Lesson 1 · The big picture</p>
+<h2 class="big a" style="--i:0; width:1500px">Aegis is a guard that lives on each machine. It watches activity, scores it, and locks down any process that behaves like an attack.</h2>
+<div class="cards c3">
+<div class="card a" style="--i:2"><h3>Watch</h3><p>Sensors report file writes, renames, deletes and new outbound connections, tied to the process that made them.</p></div>
+<div class="card a" style="--i:3"><h3>Decide</h3><p>Two learning models score each process from 0 to 1. Only a concrete risk sign plus a streak of three can trigger action.</p></div>
+<div class="card a" style="--i:4"><h3>Contain</h3><p>Alert, block new connections or suspend the process tree. Only a signed operator token undoes it.</p></div>
+</div>
+<p class="tag built a" style="--i:5">Built today: one Rust daemon, aegisd, about 5,150 lines in six crates, Linux only, dry run by default</p>
+<aside>The single most important idea: Aegis protects each machine on its own. It does not need a server, a cloud or an internet link to detect and contain. That will still be true in the enterprise design, where a backend is added on top. Today there is one daemon called aegisd with an embedded React dashboard. It installs in dry run, meaning it records what it would have done without doing it, until the operator adds the enforce flag.</aside>
+</section>

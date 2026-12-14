@@ -2,11 +2,12 @@
 
 pub mod api;
 pub mod engine;
+pub mod exempt;
 pub mod run;
 pub mod state;
 
-pub use engine::{Engine, Incident, IncidentStatus, Mode};
-pub use state::StateDir;
+pub use engine::{Engine, Incident, IncidentKind, IncidentStatus, Mode};
+pub use state::{generate_keys, KeySource, StateDir};
 
 pub fn unix_secs() -> u64 {
     std::time::SystemTime::now()

@@ -1,0 +1,703 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>How Project Aegis works</title>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@400..700&amp;display=swap">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600&amp;display=swap">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;600&amp;display=swap">
+<style>
+:root {
+  --dark: #06150F;
+  --dark2: #0E2A1F;
+  --paper: #F4F6F2;
+  --panel: #E4EBE6;
+  --ink: #0B1A13;
+  --body: #3B4A43;
+  --body-d: #B9CEC3;
+  --em: #007A50;
+  --em-l: #2FD39A;
+  --red: #B3122A;
+  --red-l: #FF8FA3;
+  --redbg: #FFE3E8;
+  --amber: #7A3E00;
+  --amberbg: #FFE7CF;
+  --greenbg: #D6F2E4;
+  --line: #B8C7BF;
+}
+
+section {
+  padding: 128px;
+  background: var(--paper);
+  color: var(--body);
+  font-family: 'Inter', Arial, sans-serif;
+  font-size: 28px;
+  line-height: 1.4;
+  display: flex;
+  flex-direction: column;
+  gap: 32px;
+  box-sizing: border-box;
+}
+section.dk { background: var(--dark); color: var(--body-d); }
+
+.eyebrow { font-family: 'Space Grotesk', Arial, sans-serif; font-size: 24px; font-weight: 600; letter-spacing: 2px; color: var(--em); margin: 0; }
+.dk .eyebrow { color: var(--em-l); }
+
+h1.cv { font-family: 'Space Grotesk', Arial, sans-serif; font-size: 112px; font-weight: 700; line-height: 1.02; color: var(--paper); margin: 0; }
+h2.t { font-family: 'Space Grotesk', Arial, sans-serif; font-size: 56px; font-weight: 700; line-height: 1.1; color: var(--ink); margin: 0; }
+.dk h2.t { color: var(--paper); }
+h2.big { font-family: 'Space Grotesk', Arial, sans-serif; font-size: 64px; font-weight: 600; line-height: 1.15; color: var(--paper); margin: 0; }
+
+p { margin: 0; }
+.lead { font-size: 32px; line-height: 1.4; }
+.s { font-size: 24px; line-height: 1.4; }
+.mono { font-family: 'JetBrains Mono', 'Courier New', monospace; }
+
+.tag { align-self: flex-start; font-size: 24px; font-weight: 600; padding: 8px 18px; border-radius: 20px; }
+.tag.built { background: var(--greenbg); color: #00563A; }
+.tag.plan { background: var(--amberbg); color: var(--amber); }
+.tag.warn { background: var(--redbg); color: #8E0E21; }
+
+.row { display: flex; flex-direction: row; gap: 24px; }
+.col { display: flex; flex-direction: column; gap: 24px; }
+.grow { flex: 1; }
+
+.cards { display: grid; gap: 24px; }
+.c2 { grid-template-columns: 1fr 1fr; }
+.c3 { grid-template-columns: 1fr 1fr 1fr; }
+.c4 { grid-template-columns: 1fr 1fr 1fr 1fr; }
+.c5 { grid-template-columns: 1fr 1fr 1fr 1fr 1fr; }
+.card { background: var(--panel); border-radius: 16px; padding: 28px; display: flex; flex-direction: column; gap: 10px; }
+.card h3 { font-family: 'Space Grotesk', Arial, sans-serif; font-size: 32px; font-weight: 700; line-height: 1.2; color: var(--ink); margin: 0; }
+.card p { font-size: 24px; line-height: 1.4; }
+.card .k { font-size: 24px; font-weight: 600; color: var(--em); }
+.card .kw { font-size: 24px; font-weight: 600; color: var(--red); }
+.card .kp { font-size: 24px; font-weight: 600; color: var(--amber); }
+.card.red { background: var(--redbg); }
+.card.green { background: var(--greenbg); }
+.card.amber { background: var(--amberbg); }
+.dk .card { background: var(--dark2); }
+.dk .card h3 { color: var(--paper); }
+.dk .card .k { color: var(--em-l); }
+
+.nd { position: absolute; box-sizing: border-box; margin: 0; padding: 18px; border-radius: 14px; background: #FBFCFA; border: 3px solid var(--line); font-size: 24px; line-height: 1.3; text-align: center; color: var(--ink); }
+.nd.hot { border-color: var(--em); }
+.nd.alert { border-color: var(--red); background: var(--redbg); }
+.nd.plan { border-color: #C98A4B; }
+.lbl { position: absolute; margin: 0; font-size: 24px; line-height: 1.3; color: var(--body); }
+
+.step { flex: 1; background: #FBFCFA; border: 3px solid var(--line); border-radius: 14px; padding: 20px; font-size: 24px; line-height: 1.35; color: var(--ink); }
+.step.hot { border-color: var(--em); }
+.step b { color: var(--em); }
+
+table.tb { width: 100%; font-size: 24px; color: var(--ink); }
+.dk table.tb { color: #E9F3EE; }
+
+.dot3 { width: 40px; height: 40px; border-radius: 20px; background: var(--red); border: 3px solid var(--red); box-sizing: border-box; }
+
+.bar { position: relative; width: 680px; height: 44px; border-radius: 22px; background: #DCE4DF; overflow: hidden; }
+.fill { position: absolute; left: 0; top: 0; width: 680px; height: 44px; background: linear-gradient(90deg, #00A86B, #E8A33D, #B3122A); transform: translateX(-48px); }
+
+.tl { display: flex; flex-direction: row; gap: 20px; font-size: 24px; line-height: 1.35; color: var(--ink); }
+.tl .tm { width: 140px; font-family: 'JetBrains Mono', 'Courier New', monospace; color: var(--body); }
+.tl .ev { flex: 1; }
+
+@keyframes up { from { opacity: 0; transform: translateY(24px); } to { opacity: 1; transform: translateY(0px); } }
+@keyframes fi { from { opacity: 0; } to { opacity: 1; } }
+@keyframes fillbar { from { transform: translateX(-680px); } to { transform: translateX(-48px); } }
+@keyframes lit { from { background-color: #E4EBE6; border-color: #9FB3A9; } to { background-color: #B3122A; border-color: #B3122A; } }
+
+.a { animation: up 600ms ease-out both; animation-delay: calc(var(--i, 0) * 150ms); }
+.f { animation: fi 600ms ease-out both; animation-delay: calc(var(--i, 0) * 150ms); }
+.at { animation: fi 500ms ease-out both; animation-delay: var(--t, 0ms); }
+.au { animation: up 500ms ease-out both; animation-delay: var(--t, 0ms); }
+.fillgo { animation: fillbar 3400ms ease-out both; animation-delay: 800ms; }
+.litgo { animation: lit 300ms ease-out both; animation-delay: var(--t, 0ms); }
+
+html, body { margin: 0; height: 100%; background: #111; color: #ddd; font-family: Inter, Arial, sans-serif; }
+#stage { position: relative; width: 100vw; height: calc(100vh - 140px); overflow: hidden; }
+#frame { position: absolute; left: 50%; top: 50%; width: 1920px; height: 1080px; transform-origin: center; }
+#frame > section { width: 1920px; height: 1080px; position: relative; }
+#frame aside { display: none; }
+#bar { height: 140px; box-sizing: border-box; padding: 12px 24px; display: flex; gap: 24px; align-items: flex-start; }
+#bar button { font-size: 16px; padding: 6px 14px; }
+#notes { flex: 1; font-size: 15px; line-height: 1.4; max-height: 116px; overflow: auto; }
+#count { min-width: 64px; padding-top: 6px; }
+</style>
+</head>
+<body>
+<div id="stage"><div id="frame"></div></div>
+<div id="bar">
+  <button id="prev" aria-label="Previous slide">Back</button>
+  <button id="next" aria-label="Next slide">Next</button>
+  <span id="count"></span>
+  <div id="notes"></div>
+</div>
+<template><section id="cover" class="dk" style="justify-content:center">
+<svg aria-label="Aegis shield logo" width="420" height="420" viewBox="0 0 28 28" style="position:absolute; left:1372px; top:330px; opacity:0.9"><path d="M14 2l10 4v7c0 6.5-4.3 11.2-10 13C8.3 24.2 4 19.5 4 13V6z" fill="#00A86B"/><path d="M9.5 14l3 3 6-6.5" fill="none" stroke="#06150F" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></svg>
+<p class="eyebrow a" style="--i:0">A course in nine lessons · 13 December 2026</p>
+<h1 class="cv a" style="--i:1; width:1180px">How Project Aegis works</h1>
+<p class="lead a" style="--i:2; width:1150px">Every component of Aegis, what it contributes, how it fails over, how it recovers and how it learns, from one Linux machine today to a whole fleet tomorrow.</p>
+<div class="row a" style="--i:3">
+<p class="tag built">Built today: v0.1.0 Linux preview</p>
+<p class="tag plan">Planned: Releases 1 to 3</p>
+</div>
+<p class="s a" style="--i:4; width:1150px">Every slide says whether it describes code that exists today or a planned design. Sources: the repository at commit 6a9c13a, the capability review doc and the enterprise roadmap doc.</p>
+<aside>Welcome. This course explains Project Aegis from the ground up. Keep one habit throughout: always ask whether a feature is built today or planned. Aegis v0.1.0 is an early Linux preview tested against synthetic behaviour, not real malware. Everything about fleets, the backend, Windows, macOS and the learning model is design work from the roadmap, not shipped code.</aside>
+</section>
+</template>
+<template><section id="course">
+<p class="eyebrow">The course</p>
+<h2 class="t">Nine lessons, from one machine to a fleet</h2>
+<div class="cards c3">
+<div class="card a" style="--i:0; padding:24px"><h3>1 The big picture</h3><p>How one machine is protected, end to end.<br><span class="k">Built today</span></p></div>
+<div class="card a" style="--i:1; padding:24px"><h3>2 Sensors</h3><p>What Aegis sees, and what it misses.<br><span class="k">Built today, eBPF planned</span></p></div>
+<div class="card a" style="--i:2; padding:24px"><h3>3 Deciding</h3><p>Windows, scores, risk signs, a streak of three.<br><span class="k">Built today</span></p></div>
+<div class="card a" style="--i:3; padding:24px"><h3>4 Containing</h3><p>Alert, block, suspend, and the signed release.<br><span class="k">Built today, fixes planned</span></p></div>
+<div class="card a" style="--i:4; padding:24px"><h3>5 The threat bar</h3><p>Today’s weak spots and the attackers we design for.<br><span class="kp">Review and plan</span></p></div>
+<div class="card a" style="--i:5; padding:24px"><h3>6 The fleet backend</h3><p>Agents, gateway, bus, stores, chain of trust.<br><span class="kp">Planned</span></p></div>
+<div class="card a" style="--i:6; padding:24px"><h3>7 Failover and recovery</h3><p>What keeps working, recovery time, data loss.<br><span class="kp">Planned</span></p></div>
+<div class="card a" style="--i:7; padding:24px"><h3>8 The learning loop</h3><p>Improving every month, with a person approving.<br><span class="kp">Planned</span></p></div>
+<div class="card a" style="--i:8; padding:24px"><h3>9 Deploying and the console</h3><p>Four ways to run it, rollout rings, dashboard.<br><span class="kp">Planned</span></p></div>
+</div>
+<aside>Lessons 1 to 4 describe code you can run today on Linux. Lesson 5 bridges today and tomorrow: it names the gaps a skilled attacker could use now, and the bar the design aims for. Lessons 6 to 9 describe the enterprise design. Each lesson in the lesson plan doc has goals, an explanation, a worked example and check questions.</aside>
+</section>
+</template>
+<template><section id="l1-intro" class="dk">
+<p class="eyebrow">Lesson 1 · The big picture</p>
+<h2 class="big a" style="--i:0; width:1500px">Aegis is a guard that lives on each machine. It watches activity, scores it, and locks down any process that behaves like an attack.</h2>
+<div class="cards c3">
+<div class="card a" style="--i:2"><h3>Watch</h3><p>Sensors report file writes, renames, deletes and new outbound connections, tied to the process that made them.</p></div>
+<div class="card a" style="--i:3"><h3>Decide</h3><p>Two learning models score each process from 0 to 1. Only a concrete risk sign plus a streak of three can trigger action.</p></div>
+<div class="card a" style="--i:4"><h3>Contain</h3><p>Alert, block new connections or suspend the process tree. Only a signed operator token undoes it.</p></div>
+</div>
+<p class="tag built a" style="--i:5">Built today: one Rust daemon, aegisd, about 5,150 lines in six crates, Linux only, dry run by default</p>
+<aside>The single most important idea: Aegis protects each machine on its own. It does not need a server, a cloud or an internet link to detect and contain. That will still be true in the enterprise design, where a backend is added on top. Today there is one daemon called aegisd with an embedded React dashboard. It installs in dry run, meaning it records what it would have done without doing it, until the operator adds the enforce flag.</aside>
+</section>
+</template>
+<template><section id="l1-flow">
+<p class="eyebrow">Lesson 1 · The big picture</p>
+<h2 class="t">One machine, from event to response</h2>
+<!-- Sensors 0,20,280,170  Window 346,20  Score 692,20  Policy 1038,20  Respond 1384,20 ; Learn 346,410,280,150  Release 692,410  Show 1038,410  Record 1384,410 -->
+<div style="position:relative; width:1664px; height:600px">
+<svg aria-label="Events flow from sensors through window, score and policy to a response; responses are recorded and shown; scores below 0.35 train the baseline; a signed unlock releases containment" style="position:absolute; left:0; top:0" width="1664" height="600" viewBox="0 0 1664 600">
+<defs><marker id="h" orient="auto" markerWidth="5" markerHeight="5" refX="2" refY="2" overflow="visible"><path d="M0 0 L4 2 L0 4 Z" fill="#7C9A8C" stroke="none"/></marker><marker id="g" orient="auto" markerWidth="5" markerHeight="5" refX="2" refY="2" overflow="visible"><path d="M0 0 L4 2 L0 4 Z" fill="#007A50" stroke="none"/></marker></defs>
+<path d="M280 105 L338 105" fill="none" stroke="#7C9A8C" stroke-width="4" marker-end="url(#h)"/>
+<path d="M626 105 L684 105" fill="none" stroke="#7C9A8C" stroke-width="4" marker-end="url(#h)"/>
+<path d="M972 105 L1030 105" fill="none" stroke="#7C9A8C" stroke-width="4" marker-end="url(#h)"/>
+<path d="M1318 105 L1376 105" fill="none" stroke="#7C9A8C" stroke-width="4" marker-end="url(#h)"/>
+<path d="M1524 190 L1524 402" fill="none" stroke="#7C9A8C" stroke-width="4" marker-end="url(#h)"/>
+<path d="M1384 485 L1326 485" fill="none" stroke="#7C9A8C" stroke-width="4" marker-end="url(#h)"/>
+<path d="M1038 485 L980 485" fill="none" stroke="#7C9A8C" stroke-width="4" marker-end="url(#h)"/>
+<path d="M760 190 L760 300 L486 300 L486 402" fill="none" stroke="#7C9A8C" stroke-width="4" stroke-dasharray="12 10" marker-end="url(#h)"/>
+<path d="M832 410 L832 330 L1450 330 L1450 198" fill="none" stroke="#007A50" stroke-width="4" stroke-dasharray="12 10" marker-end="url(#g)"/>
+<circle cx="140" cy="105" r="11" fill="#00A86B"><animateMotion dur="3s" begin="0s" repeatCount="indefinite" path="M0 0 L1384 0 L1384 380 L1038 380"/></circle>
+<circle cx="140" cy="105" r="11" fill="#00A86B"><animateMotion dur="3s" begin="1s" repeatCount="indefinite" path="M0 0 L1384 0 L1384 380 L1038 380"/></circle>
+<circle cx="140" cy="105" r="11" fill="#00A86B"><animateMotion dur="3s" begin="2s" repeatCount="indefinite" path="M0 0 L1384 0 L1384 380 L1038 380"/></circle>
+</svg>
+<p class="nd a" style="--i:0; left:0px; top:20px; width:280px; height:170px"><b>1 Sensors</b><br>file writes, renames and outbound TCP</p>
+<p class="nd a" style="--i:1; left:346px; top:20px; width:280px; height:170px"><b>2 Window</b><br>recent activity per process, 10 s or 60 s</p>
+<p class="nd a" style="--i:2; left:692px; top:20px; width:280px; height:170px"><b>3 Score</b><br>two anomaly models plus risk signs</p>
+<p class="nd a" style="--i:3; left:1038px; top:20px; width:280px; height:170px"><b>4 Policy</b><br>score bands and a streak of three</p>
+<p class="nd alert a" style="--i:4; left:1384px; top:20px; width:280px; height:170px"><b>5 Respond</b><br>alert, block network or suspend</p>
+<p class="nd a" style="--i:5; left:346px; top:410px; width:280px; height:150px"><b>Learn</b><br>baseline grows from benign scores</p>
+<p class="nd hot a" style="--i:5; left:692px; top:410px; width:280px; height:150px"><b>Release</b><br>only with a signed operator token</p>
+<p class="nd a" style="--i:6; left:1038px; top:410px; width:280px; height:150px"><b>Show</b><br>loopback API and local dashboard</p>
+<p class="nd a" style="--i:6; left:1384px; top:410px; width:280px; height:150px"><b>Record</b><br>incidents kept across restarts</p>
+<p class="lbl f" style="--i:7; left:496px; top:228px; width:254px">scores below 0.35</p>
+<p class="lbl f" style="--i:7; left:1000px; top:276px; width:280px; color:#007A50">signed unlock</p>
+</div>
+<aside>Follow the green dots. A sensor reports an event, for example a file closed after writing. The event lands in that process’s sliding window. The window becomes a feature vector and two models score it. Policy compares the score with the bands and checks the streak. If action is needed, the responder acts, the incident is written to disk in /var/lib/aegis and shown in the local dashboard. Two loops matter: scores below 0.35 teach the baseline what normal looks like, and only a signed operator token can release a contained process. Containment stays in place even if the daemon restarts.</aside>
+</section>
+</template>
+<template><section id="l2-sensors">
+<p class="eyebrow">Lesson 2 · Sensors</p>
+<h2 class="t">What Aegis can see today, and what it misses</h2>
+<div class="cards c2">
+<div class="card a" style="--i:0"><h3>File sensor</h3><p><span class="k">How:</span> fanotify tells Aegis when a file is closed after writing, renamed or deleted on watched mounts. It measures entropy, how random the bytes look, from the first 64 KB.</p><p><span class="kw">Misses:</span> renames and deletes need kernel 5.17 or later. Only the first 64 KB is sampled, so intermittent encryption can slip by.</p></div>
+<div class="card a" style="--i:1"><h3>Network sensor</h3><p><span class="k">How:</span> polls /proc/net/tcp and tcp6 every 250 ms for new outbound TCP connections and maps each socket to the process that owns it.</p><p><span class="kw">Misses:</span> TCP only. Connections shorter than 250 ms can be missed. No DNS, no UDP, no bytes sent, and no user on any event.</p></div>
+</div>
+<div class="card amber a" style="--i:2"><h3>Planned for v0.5: eBPF sensors in the kernel</h3><p>Process launch with user, command line and parent; TCP and UDP with byte counts; DNS queries; reads of sensitive files; module loads; privilege changes. Every event gains user, session, container and binary hash. fanotify and /proc polling stay as a fallback for kernels without BPF.</p></div>
+<p class="tag built a" style="--i:3">Built today: both sensors work and are tested on a real kernel in CI</p>
+<aside>A detector can only be as good as what it sees. Today Aegis sees two things: file activity through fanotify, and new outbound TCP connections by polling the kernel’s connection tables. That is enough for ransomware sweeps and beacons, which are the two attack shapes it targets. It is not enough for identity, insider or lateral movement attacks, because events do not carry a user and the network view is partial. That is why the roadmap makes eBPF the telemetry foundation before adding new detections.</aside>
+</section>
+</template>
+<template><section id="l3-window">
+<p class="eyebrow">Lesson 3 · Deciding</p>
+<h2 class="t">Each process gets a short memory</h2>
+<p class="lead a" style="--i:0; width:1500px">Every event updates a sliding window for its process: 10 seconds for files, 60 seconds for network. The window is keyed by process ID plus start time, so a reused PID cannot inherit someone else’s history.</p>
+<div class="cards c2">
+<div class="card a" style="--i:1"><h3>File features</h3><p>Mean entropy of written files</p><p>Write rate</p><p>Share of writes that look encrypted</p><p>Share of destructive actions, such as deletes and renames</p></div>
+<div class="card a" style="--i:2"><h3>Network features</h3><p>Connection rate</p><p>Share of connections to the same destination</p><p>Timing regularity, how evenly spaced they are</p><p>Share of connections on unusual ports</p></div>
+</div>
+<p class="tag built a" style="--i:3">Built today: aegis-core features.rs, unit tested</p>
+<aside>Think of the window as a short memory per process. Instead of judging one event alone, Aegis looks at what this process has done in the last few seconds. The window is turned into a short list of numbers called a feature vector. For files, the key signal is entropy: encrypted data looks random, so its entropy is close to 8 bits per byte, while normal documents are lower. For network, the key signal is regularity: malware that phones home every 60 seconds produces evenly spaced connections, which people browsing do not.</aside>
+</section>
+</template>
+<template><section id="l3-score">
+<p class="eyebrow">Lesson 3 · Deciding · built today</p>
+<h2 class="t">A high score is not enough: Aegis also needs a risk sign</h2>
+<p class="lead a" style="--i:0; width:1560px">Behaviour that is only unusual is capped below containment. To act, the window must also show one of these concrete signs.</p>
+<div class="cards c3">
+<div class="card a" style="--i:1"><h3>Ransomware sign</h3><p>3 or more writes that look encrypted, or 3 or more documents renamed to unknown extensions. Deleting files alone is never enough.</p></div>
+<div class="card a" style="--i:2"><h3>Beacon sign</h3><p>4 or more evenly spaced connections to one external address on an uncommon port.</p></div>
+<div class="card a" style="--i:3"><h3>Flood sign</h3><p>60 or more connections, at least half of them on unusual ports.</p></div>
+</div>
+<div class="cards c2">
+<div class="card green a" style="--i:4"><h3>Two models score 0 to 1</h3><p>Half Space Trees and Welford variance trackers, one set for files and one for network. Each learns from 2,000 benign samples first and never learns from a risky window.</p></div>
+<div class="card green a" style="--i:5"><h3>A streak of three, and no going back</h3><p>Three anomalous events in a row from the same process trigger the tier for that score. Tiers only go up until an operator releases them.</p></div>
+</div>
+<aside>This is the heart of the design and the reason Aegis has few false alarms. Anomaly models find unusual behaviour, but unusual is not the same as dangerous: a developer compiling code is unusual too. So Aegis needs two things together: an anomaly score and a concrete risk sign. Then it needs persistence, three anomalous events in a row, so a single odd moment does not trigger anything. The models are protected from poisoning: they learn only from benign scores, they need 2,000 samples before acting, and they never learn from a window that showed a risk sign.</aside>
+</section>
+</template>
+<template><section id="l3-attack">
+<p class="eyebrow">Lesson 3 · Worked example</p>
+<h2 class="t">Watch an attack get caught</h2>
+<div class="row" style="gap:64px">
+<div class="col" style="width:900px; gap:22px">
+<p class="s" style="color:#3B4A43">Sample scenario from the dashboard mockup: ransomware on ledgerdb01</p>
+<div class="tl au" style="--t:300ms"><p class="tm">09:40:51</p><p class="ev">svc_backup opens an SSH session from an internal address</p></div>
+<div class="tl au" style="--t:1000ms"><p class="tm">09:41:02</p><p class="ev">/tmp/.cache/upd starts: unsigned, never seen in the fleet</p></div>
+<div class="tl au" style="--t:1700ms"><p class="tm">09:41:05</p><p class="ev">412 files rewritten in 3 seconds; entropy jumps from 4.1 to 7.9</p></div>
+<div class="tl au" style="--t:2400ms"><p class="tm">09:41:06</p><p class="ev"><b>Risk sign plus score 0.93 for 3 windows in a row: tier 3</b></p></div>
+<div class="tl au" style="--t:3600ms"><p class="tm">09:41:06</p><p class="ev">Process tree frozen</p></div>
+<div class="tl au" style="--t:4100ms"><p class="tm">09:41:07</p><p class="ev">Network blocked for the process, alert recorded</p></div>
+</div>
+<div class="col" style="width:700px; gap:20px">
+<p class="s" style="font-weight:600; color:#0B1A13">Score</p>
+<div class="bar"><div class="fill fillgo"></div></div>
+<div style="position:relative; width:680px; height:40px">
+<p class="lbl" style="left:208px; top:0px; width:64px; text-align:center">0.35</p>
+<p class="lbl" style="left:310px; top:0px; width:64px; text-align:center">0.50</p>
+<p class="lbl" style="left:478px; top:0px; width:64px; text-align:center">0.75</p>
+<p class="lbl" style="left:582px; top:0px; width:64px; text-align:center">0.90</p>
+</div>
+<p class="lead at" style="--t:3800ms; font-weight:600; color:#B3122A">0.93, tier 3: suspend</p>
+<p class="s" style="font-weight:600; color:#0B1A13; margin-top:8px">Streak of anomalous windows</p>
+<div class="row" style="gap:20px"><div class="dot3 litgo" style="--t:2600ms"></div><div class="dot3 litgo" style="--t:3000ms"></div><div class="dot3 litgo" style="--t:3400ms"></div><p class="s at" style="--t:3400ms">3 of 3</p></div>
+<p class="tag warn au" style="--t:4400ms; margin-top:12px">Contained 4 seconds after the payload started</p>
+<p class="s at" style="--t:4800ms">Today tier 3 uses SIGSTOP. The cgroup freezer shown here is the planned v0.2 fix.</p>
+</div>
+</div>
+<aside>Walk through the timeline slowly. Nothing about the SSH login is suspicious on its own. The new binary in /tmp is unusual but not yet dangerous. The moment it rewrites 412 files in 3 seconds and the written data looks random, two things are true at once: the anomaly score is high, and the ransomware risk sign is present. After three windows in a row, policy reaches tier 3 and the responder stops the process tree and blocks its network. This is sample data from the dashboard mockup, not a real incident. In v0.1.0, tier 3 uses SIGSTOP, which a sibling process could undo; v0.2 switches to the cgroup v2 freezer, which signals cannot undo.</aside>
+</section>
+</template>
+<template><section id="l4-tiers">
+<p class="eyebrow">Lesson 4 · Containing</p>
+<h2 class="t">Three tiers of response, and they only go up</h2>
+<table class="tb a" style="--i:0">
+<tr><th style="width:17%">Score</th><th style="width:25%">Response with enforce on</th><th style="width:31%">How it works today</th><th style="width:27%">Planned change</th></tr>
+<tr><td>Below 0.35</td><td>Benign</td><td>The baseline learns from it</td><td>Per user and per binary baselines</td></tr>
+<tr><td>0.35 to 0.49</td><td>Observed only</td><td>Logged, nothing contained</td><td></td></tr>
+<tr><td>0.50 to 0.74</td><td><b>Tier 1:</b> alert</td><td>Alert only, or block new connections if chosen</td><td>Renamed “alert” to match</td></tr>
+<tr><td>0.75 to 0.89</td><td><b>Tier 2:</b> block network</td><td>Process tree moved into a cgroup; nftables drops its new connections</td><td>Host isolation from the fleet view</td></tr>
+<tr style="background:#FFE3E8"><td>0.90 and above</td><td><b>Tier 3:</b> suspend</td><td>SIGSTOP sent to the process tree through pidfd</td><td>cgroup v2 freezer, which no signal can undo</td></tr>
+</table>
+<div class="cards c3">
+<div class="card a" style="--i:1"><h3>Dry run first</h3><p>The installer starts in dry run. Aegis records what it would do until the operator adds --enforce.</p></div>
+<div class="card a" style="--i:2"><h3>Safe limits</h3><p>It never contains PID 1, PID 2 or its own process lineage, and reports errors instead of pretending success.</p></div>
+<div class="card a" style="--i:3"><h3>Survives restarts</h3><p>Containment stays in place if the daemon stops, and is saved atomically to disk.</p></div>
+</div>
+<aside>The responder is the part that acts. Tier 1 is an alert. Tier 2 moves the offending process tree into a cgroup and uses nftables to drop its new outbound connections; existing connections are not cut, which is a known limit. Tier 3 suspends the process tree with SIGSTOP. The review found that a sibling process can send SIGCONT and resume it, so v0.2 replaces this with the cgroup v2 freezer. The tier names in the code, shadow quarantine and transport wrap, describe features that do not exist yet; the plan renames them to alert, network block and suspend.</aside>
+</section>
+</template>
+<template><section id="l4-unlock">
+<p class="eyebrow">Lesson 4 · Releasing</p>
+<h2 class="t">Only a signed token lets a contained process go</h2>
+<div class="row" style="gap:0px; align-items:stretch">
+<p class="step a" style="--i:0"><b>1 Operator key</b><br>kept off the protected machine</p>
+<x-connector style="width:48px; align-self:center"></x-connector>
+<p class="step a" style="--i:1"><b>2 Sign</b><br>aegisd sign-unlock writes token.json for one incident</p>
+<x-connector style="width:48px; align-self:center"></x-connector>
+<p class="step a" style="--i:2"><b>3 Verify</b><br>the daemon checks the token itself</p>
+<x-connector style="width:48px; align-self:center"></x-connector>
+<p class="step hot a" style="--i:3"><b>4 Release</b><br>by command or in the dashboard</p>
+</div>
+<div class="cards c4">
+<div class="card a" style="--i:4"><h3>Signature</h3><p>Ed25519, strict verification.</p></div>
+<div class="card a" style="--i:5"><h3>Machine</h3><p>Bound to this machine’s ID.</p></div>
+<div class="card a" style="--i:6"><h3>Expiry</h3><p>Valid one hour at most, with a clock skew check.</p></div>
+<div class="card a" style="--i:7"><h3>Single use</h3><p>Each nonce works once, remembered across restarts.</p></div>
+</div>
+<div class="card red a" style="--i:8"><h3>Today’s gap, fixed in v0.2</h3><p>The installer creates the operator key on the protected machine, in /root/aegis-keys. Until it is moved, an attacker with root could sign their own unlock. The plan creates it offline or on a hardware key, and later requires 2 of 3 operator signatures.</p></div>
+<aside>Why signatures? If release were just a button or a password, malware with enough access could press it. A signed token proves the decision came from whoever holds the operator key. The token handles the classic attacks: it cannot be replayed because each nonce works once, it cannot be moved to another machine, and it expires within an hour. The weak point today is where the key is born. Separately, aegisd seal can encrypt a file to a recovery key with X25519, HKDF and AES 256 GCM; sealing is manual only and the daemon never encrypts anything by itself.</aside>
+</section>
+</template>
+<template><section id="l5-gaps">
+<p class="eyebrow">Lesson 5 · The threat bar</p>
+<h2 class="t">Where a skilled attacker gets past v0.1.0 today</h2>
+<table class="tb a" style="--i:0">
+<tr><th style="width:4%">#</th><th style="width:34%">Gap in today’s code</th><th style="width:32%">How an attacker uses it</th><th style="width:30%">Fix planned for v0.2</th></tr>
+<tr><td>1</td><td>Exemptions match the file name only</td><td>Names malware sshd and runs it from /tmp</td><td>Full path plus binary hash</td></tr>
+<tr><td>2</td><td>Beacons on common ports never flagged</td><td>Runs command and control over 443</td><td>Judge every port, port as a weight</td></tr>
+<tr><td>3</td><td>Narrow beacon timing window</td><td>Adds jitter or rotates addresses</td><td>Hours of history, jitter tolerant tests</td></tr>
+<tr><td>4</td><td>SIGSTOP can be undone</td><td>A sibling process sends SIGCONT</td><td>cgroup v2 freezer</td></tr>
+<tr><td>5</td><td>Process tree found only at containment</td><td>Double fork so a child escapes</td><td>Move into a cgroup at first anomaly</td></tr>
+<tr><td>6</td><td>Entropy read from the first 64 KB</td><td>Encrypts only some blocks of a file</td><td>Sample several offsets, check headers</td></tr>
+</table>
+<p class="s a" style="--i:1; width:1560px">Also planned: a user on every event, an alert when events are dropped or the daemon goes silent, the operator key moved off the machine, and a signed baseline.</p>
+<p class="tag warn a" style="--i:2">This is why v0.1.0 is not yet the tool you want against a capable attacker</p>
+<aside>Be honest with yourself here. You asked for something that a person with a laptop, a VPN and a few automated tools cannot beat. Today’s preview would not meet that bar: each of these six gaps lets a real attacker walk past a detection that Aegis appears to provide. The good news is that each fix is small and well understood, which is why they come first as v0.2, each with a regression test that failed before the fix.</aside>
+</section>
+</template>
+<template><section id="l5-bar">
+<p class="eyebrow">Lesson 5 · The threat bar</p>
+<h2 class="t">Who Aegis is designed to stop</h2>
+<table class="tb a" style="--i:0">
+<tr><th style="width:22%">Attacker</th><th style="width:30%">Typical tools and access</th><th style="width:33%">Target for Aegis</th><th style="width:15%">From</th></tr>
+<tr><td><b>Opportunist</b></td><td>Exploit kits, scanners, VPN, phishing kits</td><td>Stopped automatically, no analyst needed</td><td>Release 1</td></tr>
+<tr><td><b>Organised criminal group</b></td><td>Ransomware kits, stolen logins, built in system tools</td><td>Detected and contained within minutes, before encryption or theft spreads</td><td>Release 1 on Linux, 2 across Windows</td></tr>
+<tr><td><b>Malicious insider</b></td><td>Valid account, trusted device, knows the network</td><td>Flagged against their own baseline; big actions need a second person</td><td>Release 2</td></tr>
+<tr style="background:#FFE3E8"><td><b>Skilled persistent attacker</b></td><td>Custom tools, kernel access, tries to blind the agent</td><td>Tampering detected and reported off the machine; keys out of reach</td><td>Release 3</td></tr>
+</table>
+<div class="card green a" style="--i:1"><h3>The honest goal</h3><p>No product is unbreakable, and a vendor that says so is not being straight. The goal is that beating Aegis takes skill, time and money, that every attempt leaves evidence, and that one broken piece never hands over the whole fleet.</p></div>
+<aside>This slide answers your brief directly: you do not want a tool that someone with a laptop, a few automated tools and a VPN can beat. That attacker is the opportunist in the first row, and Release 1 is designed to stop them automatically. The bar rises with each release until Release 3 targets skilled persistent attackers who try to blind or disable the agent. The table is a design target from the roadmap, not a claim about v0.1.0. Nation states with unlimited budgets are not a promise, but the same design choices raise their cost too.</aside>
+</section>
+</template>
+<template><section id="l5-rules" class="dk">
+<p class="eyebrow">Lesson 5 · The threat bar · planned</p>
+<h2 class="t">Seven design rules that raise the cost of an attack</h2>
+<div class="cards c4">
+<div class="card a" style="--i:0"><h3>No single point of trust</h3><p>A stolen admin password, a hacked backend or one bad agent each fail on their own.</p></div>
+<div class="card a" style="--i:1"><h3>Tamper evidence</h3><p>A signed heartbeat from every agent. Silence or dropped events raise an alert, so blinding an agent is loud.</p></div>
+<div class="card a" style="--i:2"><h3>Self protection</h3><p>The operating system guards agent files and keys. Stopping the agent needs an uninstall token.</p></div>
+<div class="card a" style="--i:3"><h3>Attestation</h3><p>Measured boot and TPM reports tell a clean machine from one with a modified kernel.</p></div>
+<div class="card a" style="--i:4"><h3>Defence in depth</h3><p>Endpoint, network, identity and cloud signals check each other. Hiding from one sensor shows up in another.</p></div>
+<div class="card a" style="--i:5"><h3>Least privilege</h3><p>Each backend service gets only what it needs, with secrets from a vault rather than files.</p></div>
+<div class="card a" style="--i:6"><h3>Supply chain integrity</h3><p>Reproducible builds, signed artefacts, a bill of materials and dependency scanning.</p></div>
+<div class="card a" style="--i:7"><h3>Proven each release</h3><p>Attack replay library, quarterly purple team, external red team, bug bounty from Release 2.</p></div>
+</div>
+<aside>Each rule answers a specific attacker move. If an attacker steals one password, they still cannot contain or release machines without a hardware key. If they become root on one machine and kill the agent, the missing heartbeat is noticed on the backend. If they hide from the file sensor, network or identity signals may still catch them. And none of this is taken on trust: every release replays the full attack library, and any drop in detection blocks the release.</aside>
+</section>
+</template>
+<template><section id="l6-arch">
+<p class="eyebrow">Lesson 6 · The fleet backend · planned for Release 1 onward</p>
+<h2 class="t">The enterprise design: many agents, one backend</h2>
+<!-- col lefts 0,346,692,1038,1384 w280. Linux 0,20,h140  K8s 0,230  WinMac 0,440 ; Gateway 346,230 ; Keys 346,440 ; Bus 692,230 ; Detect 1038,20 ; Store 1038,230 ; Control 1038,440 ; API 1384,125 ; Dash 1384,335 -->
+<div style="position:relative; width:1664px; height:600px">
+<svg aria-label="Agents connect to the agent gateway, which feeds the event bus; the bus feeds stream detection, the event store and the control database; these serve the public API, which serves the dashboard" style="position:absolute; left:0; top:0" width="1664" height="600" viewBox="0 0 1664 600">
+<defs><marker id="h" orient="auto" markerWidth="5" markerHeight="5" refX="2" refY="2" overflow="visible"><path d="M0 0 L4 2 L0 4 Z" fill="#7C9A8C" stroke="none"/></marker></defs>
+<path d="M280 90 L313 90 L313 300 L338 300" fill="none" stroke="#7C9A8C" stroke-width="4" marker-end="url(#h)"/>
+<path d="M280 300 L313 300" fill="none" stroke="#7C9A8C" stroke-width="4"/>
+<path d="M280 510 L313 510 L313 300" fill="none" stroke="#7C9A8C" stroke-width="4"/>
+<path d="M626 300 L684 300" fill="none" stroke="#7C9A8C" stroke-width="4" marker-end="url(#h)"/>
+<path d="M972 300 L1030 300" fill="none" stroke="#7C9A8C" stroke-width="4" marker-end="url(#h)"/>
+<path d="M1005 300 L1005 90 L1030 90" fill="none" stroke="#7C9A8C" stroke-width="4" marker-end="url(#h)"/>
+<path d="M1005 300 L1005 510 L1030 510" fill="none" stroke="#7C9A8C" stroke-width="4" marker-end="url(#h)"/>
+<path d="M1318 90 L1351 90 L1351 510 L1318 510" fill="none" stroke="#7C9A8C" stroke-width="4"/>
+<path d="M1318 300 L1351 300" fill="none" stroke="#7C9A8C" stroke-width="4"/>
+<path d="M1351 195 L1376 195" fill="none" stroke="#7C9A8C" stroke-width="4" marker-end="url(#h)"/>
+<path d="M1524 265 L1524 327" fill="none" stroke="#7C9A8C" stroke-width="4" marker-end="url(#h)"/>
+<circle cx="140" cy="90" r="11" fill="#00A86B"><animateMotion dur="3s" begin="0s" repeatCount="indefinite" path="M0 0 L173 0 L173 210 L865 210 L865 0 L1038 0"/></circle>
+<circle cx="140" cy="510" r="11" fill="#00A86B"><animateMotion dur="3s" begin="1s" repeatCount="indefinite" path="M0 0 L173 0 L173 -210 L1038 -210"/></circle>
+<circle cx="140" cy="300" r="11" fill="#00A86B"><animateMotion dur="3s" begin="2s" repeatCount="indefinite" path="M0 0 L865 0 L865 210 L1038 210"/></circle>
+</svg>
+<p class="nd a" style="--i:0; left:0px; top:20px; width:280px; height:140px"><b>Linux agent</b><br>eBPF sensors</p>
+<p class="nd a" style="--i:0; left:0px; top:230px; width:280px; height:140px"><b>Kubernetes</b><br>DaemonSet per node</p>
+<p class="nd plan a" style="--i:0; left:0px; top:440px; width:280px; height:140px"><b>Windows, macOS</b><br>Releases 2 and 3</p>
+<p class="nd hot a" style="--i:1; left:346px; top:230px; width:280px; height:140px"><b>Agent gateway</b><br>mutual TLS, enrolment</p>
+<p class="nd a" style="--i:1; left:346px; top:440px; width:280px; height:140px"><b>Keys</b><br>KMS or HSM signs policy</p>
+<p class="nd a" style="--i:2; left:692px; top:230px; width:280px; height:140px"><b>Event bus</b><br>NATS or Kafka</p>
+<p class="nd a" style="--i:3; left:1038px; top:20px; width:280px; height:140px"><b>Stream detection</b><br>across hosts and users</p>
+<p class="nd a" style="--i:3; left:1038px; top:230px; width:280px; height:140px"><b>Event store</b><br>ClickHouse</p>
+<p class="nd a" style="--i:3; left:1038px; top:440px; width:280px; height:140px"><b>Control DB</b><br>PostgreSQL, per tenant</p>
+<p class="nd a" style="--i:4; left:1384px; top:125px; width:280px; height:140px"><b>Public API</b><br>REST, SIEM export</p>
+<p class="nd hot a" style="--i:5; left:1384px; top:335px; width:280px; height:140px"><b>Dashboard</b><br>alerts and approvals</p>
+<p class="lbl f" style="--i:6; left:1384px; top:500px; width:280px">Agents keep protecting if any of this is down</p>
+</div>
+<aside>This is planned design, not code. Each machine runs an agent built on the same Rust core as today. Agents connect to the gateway with mutual TLS, so both sides prove who they are on every connection. The gateway puts events on a bus. Stream detection runs the same detection crates as the agent, but across many hosts and users, which is how lateral movement is spotted. ClickHouse stores searchable history; PostgreSQL holds tenants, incidents, policies and the audit trail, with row level security per tenant. Keys live in a KMS or HSM. The dashboard uses the same public API as customers and integrations, so nothing it does is hidden from audit.</aside>
+</section>
+</template>
+<template><section id="l6-backend">
+<p class="eyebrow">Lesson 6 · The fleet backend · planned</p>
+<h2 class="t">What each backend part contributes</h2>
+<table class="tb a" style="--i:0">
+<tr><th style="width:20%">Component</th><th style="width:46%">Job</th><th style="width:34%">Suggested technology</th></tr>
+<tr><td><b>Agent gateway</b></td><td>Enrolment, connections, event intake, commands</td><td>Rust service, gRPC, mutual TLS</td></tr>
+<tr><td><b>Event bus</b></td><td>Buffer and fan out events between services</td><td>NATS JetStream; Kafka or Redpanda at scale</td></tr>
+<tr><td><b>Stream detection</b></td><td>Rules, sequences and anomaly scores across hosts</td><td>Same Rust detection crates as the agent</td></tr>
+<tr><td><b>Event store</b></td><td>Searchable history for investigations and reports</td><td>ClickHouse, shards and replicas</td></tr>
+<tr><td><b>Control database</b></td><td>Tenants, users, incidents, policies, audit trail</td><td>PostgreSQL with row level security</td></tr>
+<tr><td><b>Archive</b></td><td>Long term raw events and evidence</td><td>S3 compatible storage with retention tiers</td></tr>
+<tr><td><b>Keys and secrets</b></td><td>Per tenant keys, certificates, signing</td><td>Cloud KMS or Vault; HSM for the root</td></tr>
+<tr><td><b>Public API</b></td><td>REST, SIEM export, Slack, Teams, tickets</td><td>Stateless Rust or Go service</td></tr>
+</table>
+<p class="s a" style="--i:1">Every row carries a tenant ID enforced by the database, and every tenant has its own encryption key and quotas.</p>
+<aside>Use this table as a reference. The pattern to notice is that each part scales on its own: more gateways behind a load balancer, more bus partitions, more detection workers, more ClickHouse shards. None of them sits in the agent’s critical path. The suggested technologies are proposals in the roadmap; final choices depend on team size and the first customers.</aside>
+</section>
+</template>
+<template><section id="l6-trust">
+<p class="eyebrow">Lesson 6 · Chain of trust · planned for v1.0 and v1.5</p>
+<h2 class="t">Containment stays signed from the browser to the agent</h2>
+<div class="row" style="gap:0px; align-items:stretch">
+<p class="step a" style="--i:0"><b>1 Propose</b><br>an analyst asks to freeze or isolate</p>
+<x-connector style="width:40px; align-self:center"></x-connector>
+<p class="step a" style="--i:2"><b>2 Approve</b><br>an approver touches a hardware key</p>
+<x-connector style="width:40px; align-self:center"></x-connector>
+<p class="step a" style="--i:4"><b>3 Carry</b><br>the backend passes on the signed approval</p>
+<x-connector style="width:40px; align-self:center"></x-connector>
+<p class="step hot a" style="--i:6"><b>4 Verify</b><br>the agent checks the signature itself</p>
+<x-connector style="width:40px; align-self:center"></x-connector>
+<p class="step a" style="--i:8"><b>5 Act</b><br>freeze or isolate, then report back</p>
+</div>
+<div class="cards c3">
+<div class="card red a" style="--i:9"><h3>If the backend is hacked</h3><p>It cannot freeze, isolate or release machines on its own, because it never holds an approver’s key.</p></div>
+<div class="card a" style="--i:10"><h3>Two person rule</h3><p>Isolating many devices, disabling a rule or changing who can approve needs a second approver.</p></div>
+<div class="card a" style="--i:11"><h3>Machines prove who they are</h3><p>One time enrolment token, then a device certificate with its key in the TPM where possible, and mutual TLS on every connection.</p></div>
+</div>
+<p class="s a" style="--i:12; width:1560px">Policy, rule packs and agent updates are signed by keys in an HSM. Agents refuse anything unsigned, older than what they run, or signed by a revoked key. Root keys are made offline and split between named custodians.</p>
+<aside>This is the enterprise version of the signed unlock token from lesson 4. The browser asks for a WebAuthn hardware key or passkey; the approval is signed in the browser and checked again on the agent. That means the most valuable target, the backend, cannot be turned against the fleet. Post quantum readiness follows the same pattern: hybrid X25519 plus ML KEM for key exchange and hybrid Ed25519 plus ML DSA for signatures, so an attacker would have to break both.</aside>
+</section>
+</template>
+<template><section id="l7-rule" class="dk">
+<p class="eyebrow">Lesson 7 · Failover and recovery</p>
+<h2 class="big a" style="--i:0; width:1500px">Protection never depends on the backend being up.</h2>
+<p class="lead a" style="--i:1; width:1400px">Each agent detects and contains on its own. The backend adds the fleet view, cross machine detection, storage and reports. If it goes down, every machine stays protected and keeps its events until it returns.</p>
+<div class="cards c2">
+<div class="card a" style="--i:2"><h3>Recovery time objective (RTO)</h3><p>How long until a service is back after something fails.</p></div>
+<div class="card a" style="--i:3"><h3>Recovery point objective (RPO)</h3><p>How much recent data could be lost in the worst case.</p></div>
+</div>
+<aside>Memorise this one rule; most of the failover design follows from it. A security tool that stops protecting when its cloud is down is a tool an attacker can switch off by cutting the network. In Aegis the backend is never in the critical path. Two terms appear in every recovery plan: RTO, how long until service is back, and RPO, how much data you could lose. Today, with no backend, v0.1.0 already behaves this way: each machine protects itself and saves its state to disk.</aside>
+</section>
+</template>
+<template><section id="l7-cut">
+<p class="eyebrow">Lesson 7 · Worked example · planned for v0.5 and v0.8</p>
+<h2 class="t">Watch a network cut, and the recovery</h2>
+<!-- Agent 0,30,460,260  Backend 1204,30,460,260  line y=160 ; pills 642,80,380 ; buffer 532,250,600,200 ; blocks top 350 ; local pill 0,330,460 -->
+<div style="position:relative; width:1664px; height:460px">
+<svg aria-label="Events flow from agent to backend; the link drops at 2 seconds; the agent buffers events and keeps protecting; at 5 seconds the link returns and buffered events are sent" style="position:absolute; left:0; top:0" width="1664" height="460" viewBox="0 0 1664 460">
+<path d="M460 160 L1204 160" fill="none" stroke="#7C9A8C" stroke-width="6"/>
+<path d="M460 160 L1204 160" fill="none" stroke="#B3122A" stroke-width="6" stroke-dasharray="16 12" opacity="0"><set attributeName="opacity" to="1" begin="2s"/><set attributeName="opacity" to="0" begin="5s"/></path>
+<circle cx="440" cy="160" r="12" fill="#00A86B"><animateMotion dur="1s" begin="0s" repeatCount="2" path="M0 0 L784 0"/></circle>
+<circle cx="440" cy="160" r="12" fill="#00A86B"><animateMotion dur="1s" begin="0.5s" repeatCount="1.5" path="M0 0 L784 0"/></circle>
+<circle cx="440" cy="160" r="12" fill="#00A86B"><animateMotion dur="0.9s" begin="5.2s" repeatCount="3" path="M0 0 L784 0"/></circle>
+<circle cx="440" cy="160" r="12" fill="#00A86B"><animateMotion dur="0.9s" begin="5.5s" repeatCount="3" path="M0 0 L784 0"/></circle>
+<circle cx="440" cy="160" r="12" fill="#00A86B"><animateMotion dur="0.9s" begin="5.8s" repeatCount="3" path="M0 0 L784 0"/></circle>
+</svg>
+<p class="nd hot" style="left:0px; top:30px; width:460px; height:260px; padding-top:70px"><b>Agent on payapi03</b><br>keeps scoring and containing with no backend</p>
+<p class="nd" style="left:1204px; top:30px; width:460px; height:260px; padding-top:70px"><b>Backend</b><br>fleet view, cross machine detection, storage</p>
+<p class="nd" style="left:532px; top:250px; width:600px; height:200px"><b>Disk buffer</b>, encrypted, 72 hours</p>
+<div class="at" style="--t:2600ms; position:absolute; left:582px; top:350px; width:100px; height:56px; border-radius:8px; background:#00A86B"></div>
+<div class="at" style="--t:3100ms; position:absolute; left:722px; top:350px; width:100px; height:56px; border-radius:8px; background:#00A86B"></div>
+<div class="at" style="--t:3600ms; position:absolute; left:862px; top:350px; width:100px; height:56px; border-radius:8px; background:#00A86B"></div>
+<div class="at" style="--t:4100ms; position:absolute; left:1002px; top:350px; width:100px; height:56px; border-radius:8px; background:#00A86B"></div>
+<p class="tag warn at" style="--t:2000ms; position:absolute; left:642px; top:80px; width:380px; box-sizing:border-box; text-align:center">Link down at 2 s</p>
+<p class="tag built at" style="--t:5000ms; position:absolute; left:642px; top:80px; width:380px; box-sizing:border-box; text-align:center">Back at 5 s, buffer sent</p>
+<p class="tag warn at" style="--t:3400ms; position:absolute; left:0px; top:330px; width:460px; box-sizing:border-box">Local alert and containment at 3.5 s, no backend needed</p>
+</div>
+<p class="lead a" style="--i:2">Recovery time on reconnect: instant. Data loss: none within the 72 hour buffer.</p>
+<aside>Play this slide and narrate it. From 0 to 2 seconds, events flow normally. At 2 seconds the network link breaks. Nothing about protection changes: the agent still scores every process and still contains, as the local alert at 3.5 seconds shows. Its events go into an encrypted buffer on its own disk, 72 hours by default. At 5 seconds the link returns and the buffered events are sent, so the backend’s history has no gap. The buffer and heartbeat are planned for v0.5, the backend for v0.8.</aside>
+</section>
+</template>
+<template><section id="l7-table">
+<p class="eyebrow">Lesson 7 · Failover and recovery · targets for the SaaS edition</p>
+<h2 class="t">What happens when each part fails</h2>
+<table class="tb a" style="--i:0">
+<tr><th style="width:22%">What fails</th><th style="width:38%">What keeps working, then what happens</th><th style="width:20%">Recovery time</th><th style="width:20%">Data loss</th></tr>
+<tr><td>One backend server</td><td>Everything; traffic moves, Kubernetes replaces it</td><td>Under 1 minute</td><td>None</td></tr>
+<tr><td>Whole SaaS region</td><td>Agents protect locally; standby region takes over</td><td>Under 1 hour</td><td>Under 5 minutes of events</td></tr>
+<tr><td>Bus or database node</td><td>Replicas take over; node rebuilt from replicas</td><td>Under 5 minutes</td><td>None</td></tr>
+<tr><td>Agent to backend link</td><td>Full local protection; events buffered on disk</td><td>Instant on reconnect</td><td>None within 72 hours</td></tr>
+<tr><td>Agent process crash</td><td>Watchdog restarts it; crash report is signed</td><td>Under 5 seconds</td><td>Events in memory</td></tr>
+<tr><td>Bad agent update</td><td>Rollout pauses; agents roll back to the kept version</td><td>Under 15 minutes per ring</td><td>None</td></tr>
+<tr style="background:#FFE3E8"><td>Signing key stolen</td><td>Agents keep the last good policy; key revoked, fleet re signed</td><td>Under 24 hours</td><td>None</td></tr>
+</table>
+<p class="s a" style="--i:1; width:1560px">Self hosted customers choose a single site, cheaper with slower recovery, or two sites, dearer with faster recovery.</p>
+<aside>Read each row as a small story: what broke, what still works, how long until normal, and how much data is at risk. Notice that the agent is the only part whose crash can lose any events at all, and only those still in memory. The signing key row is the slowest because recovery needs the offline root key and named custodians, by design. These are targets for the planned SaaS edition, to be proven by quarterly recovery drills.</aside>
+</section>
+</template>
+<template><section id="l7-drills">
+<p class="eyebrow">Lesson 7 · Failover and recovery · top row planned, bottom row built</p>
+<h2 class="t">Recovery is practised, not assumed</h2>
+<div class="cards c3">
+<div class="card a" style="--i:0"><h3>Backups</h3><p>Database snapshots every 15 minutes and a full backup daily, copied to a separate account that the main account cannot delete.</p><p>Event archive with versioning and object lock.</p></div>
+<div class="card a" style="--i:1"><h3>Safe rollouts</h3><p>Updates go to a canary ring of about 1 percent first. A rise in crashes, CPU or dropped events pauses the rollout.</p><p>Agents keep the previous signed version and roll back on command or on repeated failure.</p></div>
+<div class="card a" style="--i:2"><h3>Drills</h3><p>Each quarter the backend is restored from backup into a clean environment, and the real recovery time is measured against the target.</p><p>Release 1 cannot ship until a drill meets the targets.</p></div>
+</div>
+<div class="card green a" style="--i:3"><h3>What already recovers in v0.1.0</h3><p>Incidents, used nonces and the learned baseline are saved atomically to /var/lib/aegis: written, synced, then renamed. Containment survives a daemon restart, and the uninstaller refuses to run while processes are still contained.</p></div>
+<aside>A recovery target that has never been tested is a guess. The plan makes recovery something the team practises: backups that an attacker who controls the main account still cannot delete, rollouts that stop themselves when health drops, and a restore drill every quarter. Point out that the single machine version already does the basics right: its files are written atomically, so a crash midway never leaves a half written incident or nonce file.</aside>
+</section>
+</template>
+<template><section id="l8-sources">
+<p class="eyebrow">Lesson 8 · The learning loop · planned for v2.7</p>
+<h2 class="t">Where the learning model gets its lessons</h2>
+<div class="row" style="gap:48px">
+<div class="col" style="width:820px; gap:12px">
+<p class="s" style="font-weight:600; color:#0B1A13">What it learns from</p>
+<div class="card a" style="--i:0; padding:12px 20px"><p><b>The fleet:</b> alerts, incidents and every analyst verdict, plus attacks replayed in the lab</p></div>
+<div class="card a" style="--i:1; padding:12px 20px"><p><b>Trivy:</b> advisories from NVD, GitHub and Linux distributions, to scan Aegis and customer hosts</p></div>
+<div class="card a" style="--i:2; padding:12px 20px"><p><b>NVD and OSV:</b> vulnerability records for systems and open source packages</p></div>
+<div class="card a" style="--i:3; padding:12px 20px"><p><b>CISA KEV and EPSS:</b> what is being exploited now, and how likely it is</p></div>
+<div class="card a" style="--i:4; padding:12px 20px"><p><b>MITRE ATT&amp;CK and Sigma:</b> new techniques and community rules to compare with coverage</p></div>
+</div>
+<div class="col" style="width:796px; gap:16px">
+<p class="s" style="font-weight:600; color:#0B1A13">Its three jobs</p>
+<div class="card green a" style="--i:5; padding:22px"><h3>Tune detection</h3><p>Retrain scoring models and suggest thresholds from verdict labelled data.</p></div>
+<div class="card green a" style="--i:6; padding:22px"><h3>Write detection content</h3><p>Draft rules for a new technique, a missed attack or a newly exploited vulnerability.</p></div>
+<div class="card green a" style="--i:7; padding:22px"><h3>Propose code fixes</h3><p>Draft patches for vulnerable dependencies and for defects found by tests or red teams.</p></div>
+</div>
+</div>
+<p class="s a" style="--i:8; width:1560px">It runs on open weight models inside the customer’s own environment. Customer data never leaves for training unless they opt in. Feeds are checked against signatures and pinned by version.</p>
+<aside>This is the self hosted model you asked for: it learns from attacks on the system and from public sources such as Trivy, and it improves the code. The key word in the design is proposes. The model drafts; people decide. It has three jobs: tuning detection, writing new rules, and drafting code fixes. Public feeds are pulled on a schedule, checked where the publisher signs them, and pinned, so a tampered feed can be spotted and rolled back.</aside>
+</section>
+</template>
+<template><section id="l8-flow">
+<p class="eyebrow">Lesson 8 · The learning loop · planned</p>
+<h2 class="t">How a model’s idea reaches production</h2>
+<div class="row" style="gap:0px; align-items:stretch">
+<p class="step a" style="--i:0"><b>1 Draft</b><br>model writes a change and its reasons</p>
+<x-connector style="width:32px; align-self:center"></x-connector>
+<p class="step a" style="--i:2"><b>2 Pull request</b><br>it cannot merge, sign or deploy</p>
+<x-connector style="width:32px; align-self:center"></x-connector>
+<p class="step a" style="--i:4"><b>3 Checks</b><br>tests, attack replay, false alarm replay, speed</p>
+<x-connector style="width:32px; align-self:center"></x-connector>
+<p class="step hot a" style="--i:6"><b>4 People</b><br>a named engineer approves; two for risky changes</p>
+<x-connector style="width:32px; align-self:center"></x-connector>
+<p class="step a" style="--i:8"><b>5 Sign</b><br>built and signed with release keys</p>
+<x-connector style="width:32px; align-self:center"></x-connector>
+<p class="step a" style="--i:10"><b>6 Rings</b><br>canary first, automatic rollback</p>
+</div>
+<p class="s a" style="--i:11; font-weight:600; color:#0B1A13">Two sample proposals from the dashboard mockup</p>
+<div class="cards c2">
+<div class="card green a" style="--i:12"><h3>New rule for an exploited OpenSSL flaw</h3><p>Source: CISA KEV and OSV feed update. Attack replay 413 of 413 with the new test. No change in false alarms.</p><p class="k">Result: one approver, then the canary ring</p></div>
+<div class="card red a" style="--i:13"><h3>Exempt a backup tool on ledgerdb01</h3><p>Source: model suggestion from 3 verdicts. Attack replay 411 of 412: the ransomware test is now missed.</p><p class="kw">Result: blocked, it would miss a known attack</p></div>
+</div>
+<aside>Follow one change through the six steps. The model only ever opens a pull request; it holds no keys. Automated checks replay the full attack library and a large set of normal activity, so a change that misses a known attack or adds false alarms fails before a person sees it. Changes to agent code, crypto, or anything that lowers detection or adds an exemption need two approvers. The red example shows the system protecting itself: a plausible exemption that would have hidden ransomware is blocked by the replay test.</aside>
+</section>
+</template>
+<template><section id="l8-guards" class="dk">
+<p class="eyebrow">Lesson 8 · The learning loop · planned</p>
+<h2 class="t">Why attackers cannot teach it to look away</h2>
+<div class="row" style="gap:48px">
+<div class="card grow a" style="--i:0"><h3>Guards against poisoned learning</h3>
+<p><span class="k">Provenance:</span> every training example records its source; data from a device under investigation waits until the case closes.</p>
+<p><span class="k">Trusted labels:</span> only analyst verdicts, weighted by track record.</p>
+<p><span class="k">Gold test set:</span> attacks it must always catch; any miss blocks the change.</p>
+<p><span class="k">Influence limits:</span> no device, user or tenant can move a model far.</p>
+<p><span class="k">Isolation:</span> training has no route to signing keys or production.</p></div>
+<div class="card grow a" style="--i:2"><h3>Why it never changes itself unreviewed</h3>
+<p><span class="k">Attackers would steer it</span> with crafted activity until it ignores them.</p>
+<p><span class="k">One mistake reaches every machine</span> at once.</p>
+<p><span class="k">Trust needs a chain:</span> self rewriting code has no one to vouch for it.</p>
+<p><span class="k">Models make plausible mistakes</span>, which is what attackers look for.</p>
+<p><span class="k">Auditors expect</span> approved, traceable changes under SOC 2, ISO 27001 and PCI DSS.</p></div>
+</div>
+<p class="lead a" style="--i:4">Most proposals are tested and reviewed within a day, so it still improves fast.</p>
+<aside>A learning system that changes itself is a gift to a patient attacker: feed it enough crafted activity and it learns that the attack is normal. The guards break that loop. Labels come only from people. A gold set of attacks must always be caught. No single source can move the model much. And the training environment cannot reach signing keys. Today’s v0.1.0 already has a small version of this idea: its baseline learns only from benign scores and never from risky windows.</aside>
+</section>
+</template>
+<template><section id="l9-deploy">
+<p class="eyebrow">Lesson 9 · Deploying · planned</p>
+<h2 class="t">Four ways to run it, one codebase</h2>
+<table class="tb a" style="--i:0">
+<tr><th style="width:22%">Model</th><th style="width:32%">Who runs the backend</th><th style="width:46%">Fits</th></tr>
+<tr><td><b>SaaS</b></td><td>Aegis, in a region per customer</td><td>Most companies, fastest start</td></tr>
+<tr><td><b>Self hosted</b></td><td>Customer, on EKS, AKS or GKE</td><td>Banks and fintech who want data in their own account</td></tr>
+<tr><td><b>On prem</b></td><td>Customer, on their own servers</td><td>Regulated firms, government, data centres</td></tr>
+<tr><td><b>Air gapped</b></td><td>Customer, with no internet link</td><td>Defence and critical infrastructure; updates carried in</td></tr>
+</table>
+<p class="s a" style="--i:1; font-weight:600; color:#0B1A13">How a fleet is rolled out and upgraded</p>
+<div class="row" style="gap:0px; align-items:stretch">
+<p class="step a" style="--i:2"><b>1 Enrol</b><br>one time token per group</p>
+<x-connector style="width:40px; align-self:center"></x-connector>
+<p class="step a" style="--i:3"><b>2 Observe</b><br>detect only while baselines form</p>
+<x-connector style="width:40px; align-self:center"></x-connector>
+<p class="step a" style="--i:4"><b>3 Canary</b><br>about 1 percent of machines</p>
+<x-connector style="width:40px; align-self:center"></x-connector>
+<p class="step a" style="--i:5"><b>4 Early adopters</b><br>then health checks again</p>
+<x-connector style="width:40px; align-self:center"></x-connector>
+<p class="step hot a" style="--i:6"><b>5 Everyone</b><br>with automatic stop and rollback</p>
+</div>
+<p class="tag built a" style="--i:7">Built today: install.sh sets up a systemd service in dry run; one dashboard per machine over an SSH tunnel</p>
+<aside>All four models run the same code; what changes is who holds the keys, where the data sits and how updates arrive. That keeps one product to test instead of four. The rollout steps mirror today’s dry run idea at fleet scale: new agents only observe while their baselines form, and every upgrade moves through rings that stop themselves if crash rate, CPU or dropped events rise. The backend supports the current and two previous agent versions so customers are never forced into same day upgrades.</aside>
+</section>
+</template>
+<template><section id="l9-dash">
+<p class="eyebrow">Lesson 9 · The dashboard · planned, see the clickable mockup</p>
+<h2 class="t">The console: what each screen is for</h2>
+<div class="cards c5">
+<div class="card a" style="--i:0; padding:22px"><h3>Overview</h3><p>Are we OK right now?</p></div>
+<div class="card a" style="--i:1; padding:22px"><h3>Fleet</h3><p>A silent agent is itself an alert.</p></div>
+<div class="card a" style="--i:2; padding:22px"><h3>Alerts</h3><p>The analyst’s daily queue.</p></div>
+<div class="card a" style="--i:3; padding:22px"><h3>Incident</h3><p>Timeline, process tree, evidence.</p></div>
+<div class="card a" style="--i:4; padding:22px"><h3>Contain</h3><p>Approve with a hardware key.</p></div>
+<div class="card a" style="--i:5; padding:22px"><h3>Coverage</h3><p>ATT&amp;CK techniques with tests.</p></div>
+<div class="card a" style="--i:6; padding:22px"><h3>Reports</h3><p>For leaders and auditors.</p></div>
+<div class="card a" style="--i:7; padding:22px"><h3>Rules</h3><p>Reviewed like code, staged rollout.</p></div>
+<div class="card a" style="--i:8; padding:22px"><h3>Learning</h3><p>Verdicts and proposed changes.</p></div>
+<div class="card a" style="--i:9; padding:22px"><h3>Settings</h3><p>Sign on, roles, integrations.</p></div>
+</div>
+<table class="tb a" style="--i:10">
+<tr><th style="width:24%">Role</th><th style="width:76%">What they come for</th></tr>
+<tr><td>SOC analyst</td><td>Work alerts, investigate, propose containment, record verdicts</td></tr>
+<tr><td>Security lead or CISO</td><td>Posture, trends and coverage; approves high impact containment</td></tr>
+<tr><td>IT or platform admin</td><td>Enrol devices, push upgrades, fix unhealthy agents</td></tr>
+<tr><td>Auditor</td><td>Read only evidence that controls ran and actions were approved</td></tr>
+</table>
+<aside>Open the clickable dashboard mockup alongside this slide. Each screen answers one question for one role. Two ideas carry over from the design rules: a silent or tampered agent shows up as an alert on the Fleet screen, and containment approval asks for a hardware key in the browser. The local dashboard inside each agent stays as a break glass view when the central backend cannot be reached. Today v0.1.0 has that local dashboard only: incidents, events and unlock by token, on loopback with a bearer token.</aside>
+</section>
+</template>
+<template><section id="timeline">
+<p class="eyebrow">Wrap up · the release path</p>
+<h2 class="t">From a Linux preview to a platform</h2>
+<div class="cards c4">
+<div class="card green a" style="--i:0"><p class="k">Today</p><h3>v0.1.0 preview</h3><p>Linux agent: ransomware and beacon detection, process suspend, network block, local dashboard.</p></div>
+<div class="card a" style="--i:2"><p class="kp">About 6 months</p><h3>Release 1, Fleet preview</h3><p>v0.2 hardening fixes. v0.5 eBPF telemetry. v0.8 backend and enrolment. v1.0 dashboard, signed containment, Kubernetes.</p><p class="k">Stops opportunists; tampering visible</p></div>
+<div class="card a" style="--i:4"><p class="kp">About 12 months</p><h3>Release 2, Enterprise</h3><p>v1.3 Windows. v1.5 sign on, roles, two person rule. v1.7 tenancy and reports. v2.0 SaaS, SOC 2 Type I.</p><p class="k">Holds against criminal groups and insiders</p></div>
+<div class="card a" style="--i:6"><p class="kp">18 to 24 months</p><h3>Release 3, Platform</h3><p>v2.3 macOS. v2.5 cloud logs. v2.7 learning loop. v3.0 air gapped, attestation, post quantum signatures.</p><p class="k">Designed for skilled persistent attackers</p></div>
+</div>
+<p class="s a" style="--i:8; width:1560px">Each release ships only when its gate passes: the attack library, external testing and a recovery drill. Durations assume five to eight engineers; with one developer, multiply them by three or more.</p>
+<aside>This is the map that ties the course together. Lessons 1 to 4 are the left card. Lesson 5’s fixes are v0.2. Lesson 2’s eBPF work is v0.5. Lessons 6 and 7 arrive with v0.8 and v1.0. The learning loop of lesson 8 comes late, at v2.7, on purpose: it needs a fleet, verdicts and a strong test library before it can be trusted.</aside>
+</section>
+</template>
+<template><section id="recap" class="dk">
+<p class="eyebrow">Wrap up · check yourself</p>
+<h2 class="t">Can you answer these without the slides?</h2>
+<div class="row" style="gap:56px; align-items:flex-start">
+<div class="col grow" style="gap:20px">
+<p class="lead a" style="--i:0">1. Name the five stages an event passes through on one machine.</p>
+<p class="lead a" style="--i:1">2. Why does a high score alone never contain a process?</p>
+<p class="lead a" style="--i:2">3. What four checks must an unlock token pass?</p>
+<p class="lead a" style="--i:3">4. Which gap lets malware named sshd slip past today?</p>
+<p class="lead a" style="--i:4">5. Why can a hacked backend not isolate the fleet?</p>
+<p class="lead a" style="--i:5">6. What keeps a machine protected when its link drops?</p>
+<p class="lead a" style="--i:6">7. What can the learning model never do on its own?</p>
+</div>
+<div class="col" style="gap:20px; width:620px">
+<div class="card green a" style="--i:8"><p class="k">Answers and full lessons</p><h3><a href="">Project Aegis lesson plan</a></h3><p>Goals, explanations, worked examples and check questions for all nine lessons.</p></div>
+<div class="card a" style="--i:9"><p class="k">Go deeper</p><p><a href="">Capability review</a></p><p><a href="">Enterprise roadmap</a></p><p><a href="">Dashboard mockup</a></p></div>
+</div>
+</div>
+<aside>Ask these out loud before opening the lesson plan. Answers: 1 sensors, window, score, policy, respond. 2 a risk sign and a streak of three are also required. 3 signature, machine ID, expiry with clock skew, single use nonce. 4 exemptions match the file name only. 5 agents verify the approver's hardware key signature themselves. 6 the agent detects and contains locally and buffers events for 72 hours. 7 merge, sign or deploy. The lesson plan holds the full answers and the remaining questions.</aside>
+</section>
+</template>
+<script>
+const slides = [...document.querySelectorAll('template')];
+const frame = document.getElementById('frame');
+let at = Math.max(0, Math.min(slides.length - 1, (parseInt(location.hash.slice(1), 10) || 1) - 1));
+function fit() {
+  const stage = document.getElementById('stage');
+  const k = Math.min(stage.clientWidth / 1920, stage.clientHeight / 1080);
+  frame.style.transform = `translate(-50%, -50%) scale(${k})`;
+}
+function show(i) {
+  at = Math.max(0, Math.min(slides.length - 1, i));
+  frame.replaceChildren(slides[at].content.cloneNode(true));
+  const aside = frame.querySelector('aside');
+  document.getElementById('notes').textContent = aside ? aside.textContent : '';
+  document.getElementById('count').textContent = `${at + 1} / ${slides.length}`;
+  history.replaceState(null, '', '#' + (at + 1));
+}
+document.getElementById('prev').onclick = () => show(at - 1);
+document.getElementById('next').onclick = () => show(at + 1);
+addEventListener('keydown', e => {
+  if (['ArrowRight', 'PageDown', ' '].includes(e.key)) show(at + 1);
+  if (['ArrowLeft', 'PageUp'].includes(e.key)) show(at - 1);
+});
+addEventListener('resize', fit);
+fit();
+show(at);
+</script>
+</body>
+</html>

@@ -75,6 +75,53 @@ pub fn parse_tcp(text: &str) -> Vec<Socket> {
         .collect()
 }
 
+/// Real and effective user ids from `/proc/<pid>/status`.
+pub fn parse_status_ids(text: &str) -> Option<(u32, u32)> {
+    let line = text.lines().find_map(|l| l.strip_prefix("Uid:"))?;
+    let mut ids = line.split_whitespace().map(|v| v.parse::<u32>());
+    Some((ids.next()?.ok()?, ids.next()?.ok()?))
+}
+
+/// `/proc/<pid>/sessionid`. The kernel prints `4294967295` when no audit
+/// login session is attached.
+pub fn parse_session(text: &str) -> Option<u32> {
+    text.trim().parse().ok().filter(|&s| s != u32::MAX)
+}
+
+/// The cgroup v2 path from `/proc/<pid>/cgroup` (the `0::` line).
+pub fn parse_cgroup(text: &str) -> Option<String> {
+    text.lines()
+        .find_map(|l| l.strip_prefix("0::"))
+        .map(|p| p.trim().to_string())
+}
+
+/// A container id in a cgroup path, as Docker, containerd, CRI-O, Podman and
+/// Kubernetes name them: 64 hex characters, possibly wrapped as
+/// `docker-<id>.scope`.
+pub fn container_id(cgroup: &str) -> Option<String> {
+    cgroup.split('/').rev().find_map(|part| {
+        let part = part.strip_suffix(".scope").unwrap_or(part);
+        let id = part.rsplit(['-', ':']).next()?;
+        (id.len() == 64 && id.bytes().all(|b| b.is_ascii_hexdigit())).then(|| id.to_string())
+    })
+}
+
+/// The mount point of the cgroup v2 hierarchy from `/proc/self/mountinfo`.
+/// Hybrid systems mount it at `/sys/fs/cgroup/unified`.
+pub fn cgroup2_mount(mountinfo: &str) -> Option<std::path::PathBuf> {
+    let mut found: Vec<&str> = mountinfo
+        .lines()
+        .filter_map(|line| {
+            let (left, right) = line.split_once(" - ")?;
+            (right.split_whitespace().next()? == "cgroup2").then_some(())?;
+            left.split_whitespace().nth(4)
+        })
+        .collect();
+    // Prefer the standard location when several are mounted.
+    found.sort_by_key(|p| (*p != "/sys/fs/cgroup", p.len()));
+    found.first().map(|p| p.replace("\\040", " ").into())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -105,6 +152,48 @@ mod tests {
         );
         assert_eq!(s[1].remote, "203.0.113.9".parse::<IpAddr>().unwrap());
         assert_eq!(s[1].remote_port, 4444);
+    }
+
+    #[test]
+    fn identity_files() {
+        let status = "Name:\tbash\nUid:\t1000\t0\t0\t0\nGid:\t1000\t1000\t1000\t1000\n";
+        assert_eq!(parse_status_ids(status), Some((1000, 0)));
+        assert_eq!(parse_session("3\n"), Some(3));
+        assert_eq!(parse_session("4294967295"), None);
+        let cgroup = "12:pids:/user.slice\n0::/user.slice/user-1000.slice/session-3.scope\n";
+        assert_eq!(
+            parse_cgroup(cgroup).as_deref(),
+            Some("/user.slice/user-1000.slice/session-3.scope")
+        );
+    }
+
+    #[test]
+    fn container_ids() {
+        let id = "a".repeat(40) + &"0123456789ab".repeat(2);
+        assert_eq!(id.len(), 64);
+        for path in [
+            format!("/system.slice/docker-{id}.scope"),
+            format!("/docker/{id}"),
+            format!("/kubepods.slice/kubepods-burstable.slice/cri-containerd-{id}.scope"),
+            format!("/machine.slice/libpod-{id}.scope"),
+            format!("/kubepods/besteffort/pod1234/{id}"),
+        ] {
+            assert_eq!(container_id(&path).as_deref(), Some(id.as_str()), "{path}");
+        }
+        assert_eq!(
+            container_id("/user.slice/user-1000.slice/session-3.scope"),
+            None
+        );
+    }
+
+    #[test]
+    fn finds_cgroup2_on_unified_and_hybrid_systems() {
+        let unified = "30 23 0:26 / /sys/fs/cgroup rw,nosuid - cgroup2 cgroup2 rw\n";
+        assert_eq!(cgroup2_mount(unified), Some("/sys/fs/cgroup".into()));
+        let hybrid = "40 38 0:35 / /sys/fs/cgroup/memory rw - cgroup cgroup rw,memory\n\
+                      48 38 0:39 / /sys/fs/cgroup/unified rw,relatime - cgroup2 cgroup2 rw\n";
+        assert_eq!(cgroup2_mount(hybrid), Some("/sys/fs/cgroup/unified".into()));
+        assert_eq!(cgroup2_mount("1 0 0:1 / / rw - ext4 /dev/sda1 rw\n"), None);
     }
 
     #[test]

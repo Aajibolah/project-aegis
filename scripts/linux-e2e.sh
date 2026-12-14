@@ -14,19 +14,40 @@ for i in $(seq 300); do echo "quarterly figures $i" >"$data/documents/doc$i.docx
 pids=()
 cleanup() {
   for p in "${pids[@]}"; do kill -CONT "$p" 2>/dev/null || true; kill "$p" 2>/dev/null || true; done
+  # Thaw and remove any containment groups this test left behind.
+  if [ -n "${cg:-}" ]; then
+    find "$cg" -type d -name 'aegis-q-*' -exec sh -c 'echo 0 >"$1/cgroup.freeze"' _ {} \; 2>/dev/null || true
+    sleep 0.2
+    find "$cg" -depth -type d -name 'aegis-q-*' -exec rmdir {} \; 2>/dev/null || true
+  fi
   rm -rf "$work"
 }
 trap cleanup EXIT
 fail() { echo "FAIL: $*" >&2; sed 's/^/  daemon: /' "$work/daemon.log" >&2; exit 1; }
 aegis() { "$bin" --state-dir "$state" "$@"; }
+# The cgroup v2 mount: /sys/fs/cgroup on unified systems, /sys/fs/cgroup/unified on hybrid ones.
+cg=$(awk '{for (i = 1; i <= NF; i++) if ($i == "-") { if ($(i+1) == "cgroup2") print $5; break }}' /proc/self/mountinfo | head -n1)
+# True when the cgroup freezer holds the process.
+frozen() {
+  local rel
+  [ -n "$cg" ] || return 1
+  rel=$(sed -n 's/^0:://p' "/proc/$1/cgroup")
+  grep -qx 'frozen 1' "$cg$rel/cgroup.events" 2>/dev/null
+}
+# Suspended by the freezer, or by SIGSTOP where there is no cgroup v2.
+held() { frozen "$1" || [ "$(awk '{print $3}' "/proc/$1/stat")" = T ]; }
 
-aegis init >/dev/null
+# The operator keys are made apart from the protected state, as on a real install.
+"$bin" keygen --out "$work/keys" >/dev/null
+aegis init --operator-pub "$work/keys/operator.pub" --recovery-pub "$work/keys/recovery.pub" >/dev/null
+! ls "$state"/*.key >/dev/null 2>&1 || fail "init left a secret key in the state directory"
 printf 'warmup_events = 600\n' >"$work/rules.toml"
 "$bin" --state-dir "$state" daemon --enforce --watch "$data" --rules "$work/rules.toml" --listen "$listen" 2>"$work/daemon.log" &
 daemon=$!
 pids+=("$daemon")
 for _ in $(seq 50); do aegis status --listen "$listen" >/dev/null 2>&1 && break; sleep 0.2; done
 aegis status --listen "$listen" >/dev/null || fail "daemon did not start"
+aegis check --listen "$listen" >/dev/null || fail "aegisd check reports a problem on a fresh daemon"
 
 # Ordinary work: text files written by a long-lived process.
 python3 - "$data" <<'PY' &
@@ -69,22 +90,32 @@ pids+=("$attacker")
 
 stopped=0
 for _ in $(seq 60); do
-  [ "$(awk '{print $3}' "/proc/$attacker/stat")" = T ] && { stopped=1; break; }
+  held "$attacker" && { stopped=1; break; }
   sleep 0.25
 done
 [ "$stopped" = 1 ] || fail "attacker was not suspended"
+if frozen "$attacker"; then
+  # A sibling or watchdog sending SIGCONT must not undo the freezer.
+  kill -CONT "$attacker"
+  sleep 0.3
+  frozen "$attacker" || fail "SIGCONT resumed a frozen process"
+  echo "attacker frozen with the cgroup freezer; SIGCONT did not resume it"
+else
+  echo "no cgroup v2 freezer here; the attacker was stopped with SIGSTOP"
+fi
 written=$(find "$data" -name '*.locked' | wc -l)
 echo "attacker suspended after $written file(s)"
 [ "$written" -lt 100 ] || fail "suspension came too late"
-[ "$(awk '{print $3}' "/proc/$benign/stat")" != T ] || fail "the ordinary writer was suspended"
+held "$benign" && fail "the ordinary writer was suspended"
 
 incident=$(aegis incidents --listen "$listen" | python3 -c "import json,sys; print([i['id'] for i in json.load(sys.stdin) if i['process']['pid']==$attacker][0])")
 machine=$(cat "$state/machine.id")
-aegis sign-unlock --key "$state/operator-keys/operator.key" --incident-id "$incident" --machine-id "$machine" >"$work/token.json"
+aegis sign-unlock --key "$work/keys/operator.key" --incident-id "$incident" --machine-id "$machine" >"$work/token.json"
 aegis verify-token --token "$work/token.json"
 aegis emergency-unlock --incident-id "$incident" --token "$work/token.json" --listen "$listen"
 sleep 0.5
-[ "$(awk '{print $3}' "/proc/$attacker/stat")" != T ] || fail "attacker was not resumed"
+held "$attacker" && fail "attacker was not resumed"
+grep -qs aegis-q- "/proc/$attacker/cgroup" && fail "release left the attacker in a containment group"
 if aegis emergency-unlock --incident-id "$incident" --token "$work/token.json" --listen "$listen" 2>/dev/null; then
   fail "a used token was accepted again"
 fi
@@ -104,7 +135,7 @@ cleaner=$!
 pids+=("$cleaner")
 sleep 7
 [ "$(find "$data/build" -type f | wc -l)" = 0 ] || fail "the cleanup was stopped"
-[ "$(awk '{print $3}' "/proc/$cleaner/stat")" != T ] || fail "bulk deletion was suspended"
+held "$cleaner" && fail "bulk deletion was suspended"
 
 # Disguising documents by renaming them, with no writes at all.
 python3 - "$data/documents" <<'PY' &
@@ -120,7 +151,7 @@ renamer=$!
 pids+=("$renamer")
 stopped=0
 for _ in $(seq 60); do
-  [ "$(awk '{print $3}' "/proc/$renamer/stat")" = T ] && { stopped=1; break; }
+  held "$renamer" && { stopped=1; break; }
   sleep 0.25
 done
 [ "$stopped" = 1 ] || fail "renamer was not suspended"

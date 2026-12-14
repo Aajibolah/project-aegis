@@ -1,0 +1,34 @@
+<section id="l1-flow">
+<p class="eyebrow">Lesson 1 · The big picture</p>
+<h2 class="t">One machine, from event to response</h2>
+<!-- Sensors 0,20,280,170  Window 346,20  Score 692,20  Policy 1038,20  Respond 1384,20 ; Learn 346,410,280,150  Release 692,410  Show 1038,410  Record 1384,410 -->
+<div style="position:relative; width:1664px; height:600px">
+<svg aria-label="Events flow from sensors through window, score and policy to a response; responses are recorded and shown; scores below 0.35 train the baseline; a signed unlock releases containment" style="position:absolute; left:0; top:0" width="1664" height="600" viewBox="0 0 1664 600">
+<defs><marker id="h" orient="auto" markerWidth="5" markerHeight="5" refX="2" refY="2" overflow="visible"><path d="M0 0 L4 2 L0 4 Z" fill="#7C9A8C" stroke="none"/></marker><marker id="g" orient="auto" markerWidth="5" markerHeight="5" refX="2" refY="2" overflow="visible"><path d="M0 0 L4 2 L0 4 Z" fill="#007A50" stroke="none"/></marker></defs>
+<path d="M280 105 L338 105" fill="none" stroke="#7C9A8C" stroke-width="4" marker-end="url(#h)"/>
+<path d="M626 105 L684 105" fill="none" stroke="#7C9A8C" stroke-width="4" marker-end="url(#h)"/>
+<path d="M972 105 L1030 105" fill="none" stroke="#7C9A8C" stroke-width="4" marker-end="url(#h)"/>
+<path d="M1318 105 L1376 105" fill="none" stroke="#7C9A8C" stroke-width="4" marker-end="url(#h)"/>
+<path d="M1524 190 L1524 402" fill="none" stroke="#7C9A8C" stroke-width="4" marker-end="url(#h)"/>
+<path d="M1384 485 L1326 485" fill="none" stroke="#7C9A8C" stroke-width="4" marker-end="url(#h)"/>
+<path d="M1038 485 L980 485" fill="none" stroke="#7C9A8C" stroke-width="4" marker-end="url(#h)"/>
+<path d="M760 190 L760 300 L486 300 L486 402" fill="none" stroke="#7C9A8C" stroke-width="4" stroke-dasharray="12 10" marker-end="url(#h)"/>
+<path d="M832 410 L832 330 L1450 330 L1450 198" fill="none" stroke="#007A50" stroke-width="4" stroke-dasharray="12 10" marker-end="url(#g)"/>
+<circle cx="140" cy="105" r="11" fill="#00A86B"><animateMotion dur="3s" begin="0s" repeatCount="indefinite" path="M0 0 L1384 0 L1384 380 L1038 380"/></circle>
+<circle cx="140" cy="105" r="11" fill="#00A86B"><animateMotion dur="3s" begin="1s" repeatCount="indefinite" path="M0 0 L1384 0 L1384 380 L1038 380"/></circle>
+<circle cx="140" cy="105" r="11" fill="#00A86B"><animateMotion dur="3s" begin="2s" repeatCount="indefinite" path="M0 0 L1384 0 L1384 380 L1038 380"/></circle>
+</svg>
+<p class="nd a" style="--i:0; left:0px; top:20px; width:280px; height:170px"><b>1 Sensors</b><br>file writes, renames and outbound TCP</p>
+<p class="nd a" style="--i:1; left:346px; top:20px; width:280px; height:170px"><b>2 Window</b><br>recent activity per process, 10 s or 60 s</p>
+<p class="nd a" style="--i:2; left:692px; top:20px; width:280px; height:170px"><b>3 Score</b><br>two anomaly models plus risk signs</p>
+<p class="nd a" style="--i:3; left:1038px; top:20px; width:280px; height:170px"><b>4 Policy</b><br>score bands and a streak of three</p>
+<p class="nd alert a" style="--i:4; left:1384px; top:20px; width:280px; height:170px"><b>5 Respond</b><br>alert, block network or suspend</p>
+<p class="nd a" style="--i:5; left:346px; top:410px; width:280px; height:150px"><b>Learn</b><br>baseline grows from benign scores</p>
+<p class="nd hot a" style="--i:5; left:692px; top:410px; width:280px; height:150px"><b>Release</b><br>only with a signed operator token</p>
+<p class="nd a" style="--i:6; left:1038px; top:410px; width:280px; height:150px"><b>Show</b><br>loopback API and local dashboard</p>
+<p class="nd a" style="--i:6; left:1384px; top:410px; width:280px; height:150px"><b>Record</b><br>incidents kept across restarts</p>
+<p class="lbl f" style="--i:7; left:496px; top:228px; width:254px">scores below 0.35</p>
+<p class="lbl f" style="--i:7; left:1000px; top:276px; width:280px; color:#007A50">signed unlock</p>
+</div>
+<aside>Follow the green dots. A sensor reports an event, for example a file closed after writing. The event lands in that process’s sliding window. The window becomes a feature vector and two models score it. Policy compares the score with the bands and checks the streak. If action is needed, the responder acts, the incident is written to disk in /var/lib/aegis and shown in the local dashboard. Two loops matter: scores below 0.35 teach the baseline what normal looks like, and only a signed operator token can release a contained process. Containment stays in place even if the daemon restarts.</aside>
+</section>

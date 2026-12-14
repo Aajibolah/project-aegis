@@ -1,8 +1,13 @@
 #!/usr/bin/env bash
 # Installs or removes aegisd as a systemd service. A new install observes only.
 #
-#   sudo ./install.sh [--watch DIR]... [--binary PATH] [--keys-out DIR]
+#   sudo ./install.sh --operator-pub FILE [--recovery-pub FILE] [--watch DIR]... [--binary PATH]
+#   sudo ./install.sh --generate-keys-here [--keys-out DIR] [--watch DIR]... [--binary PATH]
 #   sudo ./install.sh --uninstall [--purge] [--force]
+#
+# Make the keys first on another machine with `aegisd keygen --out DIR` and
+# copy only the .pub files here. --generate-keys-here puts the secret keys on
+# this machine, where an intruder with root could use them; use it for trials.
 set -euo pipefail
 
 here=$(cd "$(dirname "$0")" && pwd)
@@ -21,17 +26,20 @@ find_file() {
   die "cannot find $(basename "$1")"
 }
 
-binary="" keys_out=/root/aegis-keys uninstall=0 purge=0 force=0
+binary="" keys_out="" operator_pub="" recovery_pub="" generate_here=0 uninstall=0 purge=0 force=0
 watch=()
 while [ $# -gt 0 ]; do
   case "$1" in
     --watch) [ $# -ge 2 ] || die "--watch needs a directory"; watch+=("$2"); shift 2 ;;
     --binary) [ $# -ge 2 ] || die "--binary needs a path"; binary=$2; shift 2 ;;
     --keys-out) [ $# -ge 2 ] || die "--keys-out needs a directory"; keys_out=$2; shift 2 ;;
+    --operator-pub) [ $# -ge 2 ] || die "--operator-pub needs a file"; operator_pub=$2; shift 2 ;;
+    --recovery-pub) [ $# -ge 2 ] || die "--recovery-pub needs a file"; recovery_pub=$2; shift 2 ;;
+    --generate-keys-here) generate_here=1; shift ;;
     --uninstall) uninstall=1; shift ;;
     --purge) purge=1; shift ;;
     --force) force=1; shift ;;
-    -h|--help) sed -n '2,5s/^# \{0,1\}//p' "$0"; exit 0 ;;
+    -h|--help) sed -n '2,10s/^# \{0,1\}//p' "$0"; exit 0 ;;
     *) die "unknown option $1" ;;
   esac
 done
@@ -56,6 +64,18 @@ if [ "$uninstall" = 1 ]; then
     echo "Removed aegisd. Settings in $conf and state in $state were kept."
   fi
   exit 0
+fi
+
+if [ ! -f "$state/machine.id" ]; then
+  if [ "$generate_here" = 1 ]; then
+    [ -z "$operator_pub" ] && [ -z "$recovery_pub" ] || die "--generate-keys-here cannot be combined with --operator-pub or --recovery-pub"
+    [ -n "$keys_out" ] || keys_out=/root/aegis-keys
+  else
+    [ -n "$operator_pub" ] || die "a new install needs --operator-pub (make it with 'aegisd keygen' on another machine), or --generate-keys-here for a trial"
+    [ -f "$operator_pub" ] || die "$operator_pub does not exist"
+    [ -z "$recovery_pub" ] || [ -f "$recovery_pub" ] || die "$recovery_pub does not exist"
+    [ -z "$keys_out" ] || die "--keys-out only applies with --generate-keys-here"
+  fi
 fi
 
 [ -n "$binary" ] || binary=$(find_file "$here/aegisd" "$here/../target/release/aegisd")
@@ -90,8 +110,14 @@ fi
 
 new_keys=0
 if [ ! -f "$state/machine.id" ]; then
-  "$bin_dest" init --keys-out "$keys_out" >/dev/null
-  new_keys=1
+  if [ "$generate_here" = 1 ]; then
+    "$bin_dest" init --generate-keys-here --keys-out "$keys_out" >/dev/null
+    new_keys=1
+  else
+    init_args=(--operator-pub "$operator_pub")
+    [ -z "$recovery_pub" ] || init_args+=(--recovery-pub "$recovery_pub")
+    "$bin_dest" init "${init_args[@]}" >/dev/null
+  fi
 fi
 
 install -m 0644 "$service_src" "$unit"
@@ -111,5 +137,5 @@ fi
 echo "aegisd is running. Settings: $conf  Logs: journalctl -u aegisd"
 echo "Dashboard link: sudo aegisd dashboard"
 if [ "$new_keys" = 1 ]; then
-  echo "IMPORTANT: move the secret keys in $keys_out off this machine."
+  echo "IMPORTANT: the secret keys in $keys_out are on the machine they protect. Move them off it."
 fi

@@ -48,6 +48,32 @@ fn state(pid: u32) -> char {
     text[text.rfind(')').unwrap() + 2..].chars().next().unwrap()
 }
 
+/// True when the process sits in a cgroup that the freezer reports frozen.
+fn frozen(pid: u32) -> bool {
+    let mountinfo = std::fs::read_to_string("/proc/self/mountinfo").unwrap();
+    let Some(root) = procfs::cgroup2_mount(&mountinfo) else {
+        return false;
+    };
+    let cgroup = std::fs::read_to_string(format!("/proc/{pid}/cgroup")).unwrap();
+    let rel = procfs::parse_cgroup(&cgroup).unwrap();
+    let events =
+        std::fs::read_to_string(root.join(rel.trim_start_matches('/')).join("cgroup.events"))
+            .unwrap_or_default();
+    events.lines().any(|l| l == "frozen 1")
+}
+
+fn suspended(pid: u32) -> bool {
+    frozen(pid) || state(pid) == 'T'
+}
+
+fn read_pid(child: &mut Guard) -> u32 {
+    let mut line = String::new();
+    BufReader::new(child.0.stdout.take().unwrap())
+        .read_line(&mut line)
+        .unwrap();
+    line.trim().parse().unwrap()
+}
+
 fn wait_for(
     events: &mpsc::Receiver<SecurityEvent>,
     wanted: impl Fn(&SecurityEvent) -> bool,
@@ -88,6 +114,7 @@ fn sensors_report_writes_and_connections() {
             entropy,
             bytes,
             ref path,
+            ..
         } => {
             assert!(entropy > 7.9, "entropy {entropy}");
             assert_eq!(bytes, 65536);
@@ -156,28 +183,96 @@ time.sleep(20)",
 
 #[test]
 #[ignore = "needs root"]
-fn lockdown_suspends_the_tree_and_release_resumes_it() {
-    let parent = python(
+fn suspend_freezes_the_tree_and_release_resumes_it() {
+    let mut parent = python(
         "import subprocess,time\nc=subprocess.Popen(['sleep','30'])\nprint(c.pid,flush=True)\ntime.sleep(30)",
         &[],
     );
-    let mut parent = parent;
-    let mut line = String::new();
-    BufReader::new(parent.0.stdout.take().unwrap())
-        .read_line(&mut line)
-        .unwrap();
-    let child: u32 = line.trim().parse().unwrap();
+    let child = read_pid(&mut parent);
     let target = key(parent.0.id());
     let responder = system_responder().unwrap();
 
-    let note = responder.contain(target, ThreatTier::Lockdown).unwrap();
+    let note = responder.contain(target, ThreatTier::Suspend).unwrap();
     std::thread::sleep(Duration::from_millis(200));
-    assert_eq!((state(target.pid), state(child)), ('T', 'T'), "{note}");
+    assert!(suspended(target.pid) && suspended(child), "{note}");
+
+    // A watchdog or sibling sending SIGCONT must not undo the freezer.
+    if frozen(target.pid) {
+        let _ = Command::new("kill")
+            .args(["-CONT", &target.pid.to_string()])
+            .status();
+        let _ = Command::new("kill")
+            .args(["-CONT", &child.to_string()])
+            .status();
+        std::thread::sleep(Duration::from_millis(200));
+        assert!(
+            frozen(target.pid) && frozen(child),
+            "SIGCONT undid the freezer"
+        );
+    }
 
     responder.release(target).unwrap();
     std::thread::sleep(Duration::from_millis(200));
-    assert_ne!(state(target.pid), 'T');
-    assert_ne!(state(child), 'T');
+    assert!(!suspended(target.pid));
+    assert!(!suspended(child));
+}
+
+#[test]
+#[ignore = "needs root and cgroup v2"]
+fn a_double_fork_after_the_first_anomaly_does_not_escape() {
+    // The parent waits for a line on stdin, then double-forks a grandchild
+    // whose parent becomes init, and prints the grandchild's pid.
+    let mut parent = python(
+        "import os,sys,time
+sys.stdin.readline()
+r,w=os.pipe()
+if os.fork()==0:
+    if os.fork()==0:
+        os.write(w,str(os.getpid()).encode()); time.sleep(30); os._exit(0)
+    os._exit(0)
+os.wait()
+print(os.read(r,32).decode(),flush=True)
+time.sleep(30)",
+        &[],
+    );
+    let target = key(parent.0.id());
+    let responder = system_responder().unwrap();
+    // The engine calls prepare at the first anomalous event.
+    responder.prepare(target).unwrap();
+
+    let mut input = parent.0.stdin.take().unwrap();
+    writeln!(input, "go").unwrap();
+    let orphan = read_pid(&mut parent);
+    let orphan_key = key(orphan);
+    let orphan_parent =
+        procfs::parse_stat(&std::fs::read_to_string(format!("/proc/{orphan}/stat")).unwrap())
+            .unwrap()
+            .ppid;
+    assert_ne!(
+        orphan_parent, target.pid,
+        "the grandchild should have detached"
+    );
+
+    responder.contain(target, ThreatTier::Suspend).unwrap();
+    std::thread::sleep(Duration::from_millis(200));
+    let escaped = !frozen(orphan);
+    responder.release(target).unwrap();
+    let _ = Command::new("kill").arg(orphan.to_string()).status();
+    assert!(!escaped, "the detached grandchild was not frozen");
+    let _ = orphan_key;
+}
+
+#[test]
+#[ignore = "needs root and cgroup v2"]
+fn sweep_removes_groups_left_by_an_earlier_run() {
+    let victim = python("import time\ntime.sleep(20)", &[]);
+    let target = key(victim.0.id());
+    system_responder().unwrap().prepare(target).unwrap();
+    // A new responder stands in for a restarted daemon.
+    let fresh = system_responder().unwrap();
+    assert!(fresh.sweep(&[]).unwrap() >= 1);
+    let cgroup = std::fs::read_to_string(format!("/proc/{}/cgroup", target.pid)).unwrap();
+    assert!(!cgroup.contains("aegis-q-"), "{cgroup}");
 }
 
 #[test]
@@ -200,9 +295,7 @@ fn network_block_stops_new_connections_until_release() {
     assert_eq!(attempt(), "ok");
     let target = key(client.0.id());
     let responder = system_responder().unwrap();
-    responder
-        .contain(target, ThreatTier::TransportWrap)
-        .unwrap();
+    responder.contain(target, ThreatTier::NetworkBlock).unwrap();
     let during = attempt();
     responder.release(target).unwrap();
     assert_eq!(during, "blocked");
@@ -214,14 +307,14 @@ fn network_block_stops_new_connections_until_release() {
 fn refuses_itself_and_stale_identities() {
     let responder = system_responder().unwrap();
     assert!(responder
-        .contain(key(std::process::id()), ThreatTier::Lockdown)
+        .contain(key(std::process::id()), ThreatTier::Suspend)
         .is_err());
     let victim = python("import time\ntime.sleep(20)", &[]);
     let mut stale = key(victim.0.id());
     stale.start_time += 1;
-    assert!(responder.contain(stale, ThreatTier::Lockdown).is_err());
-    assert_ne!(state(victim.0.id()), 'T');
+    assert!(responder.contain(stale, ThreatTier::Suspend).is_err());
+    assert!(!suspended(victim.0.id()));
     assert!(responder
-        .contain(key(victim.0.id()), ThreatTier::ShadowQuarantine)
+        .contain(key(victim.0.id()), ThreatTier::Alert)
         .is_err());
 }

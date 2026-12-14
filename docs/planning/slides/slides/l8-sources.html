@@ -1,0 +1,22 @@
+<section id="l8-sources">
+<p class="eyebrow">Lesson 8 · The learning loop · planned for v2.7</p>
+<h2 class="t">Where the learning model gets its lessons</h2>
+<div class="row" style="gap:48px">
+<div class="col" style="width:820px; gap:12px">
+<p class="s" style="font-weight:600; color:#0B1A13">What it learns from</p>
+<div class="card a" style="--i:0; padding:12px 20px"><p><b>The fleet:</b> alerts, incidents and every analyst verdict, plus attacks replayed in the lab</p></div>
+<div class="card a" style="--i:1; padding:12px 20px"><p><b>Trivy:</b> advisories from NVD, GitHub and Linux distributions, to scan Aegis and customer hosts</p></div>
+<div class="card a" style="--i:2; padding:12px 20px"><p><b>NVD and OSV:</b> vulnerability records for systems and open source packages</p></div>
+<div class="card a" style="--i:3; padding:12px 20px"><p><b>CISA KEV and EPSS:</b> what is being exploited now, and how likely it is</p></div>
+<div class="card a" style="--i:4; padding:12px 20px"><p><b>MITRE ATT&amp;CK and Sigma:</b> new techniques and community rules to compare with coverage</p></div>
+</div>
+<div class="col" style="width:796px; gap:16px">
+<p class="s" style="font-weight:600; color:#0B1A13">Its three jobs</p>
+<div class="card green a" style="--i:5; padding:22px"><h3>Tune detection</h3><p>Retrain scoring models and suggest thresholds from verdict labelled data.</p></div>
+<div class="card green a" style="--i:6; padding:22px"><h3>Write detection content</h3><p>Draft rules for a new technique, a missed attack or a newly exploited vulnerability.</p></div>
+<div class="card green a" style="--i:7; padding:22px"><h3>Propose code fixes</h3><p>Draft patches for vulnerable dependencies and for defects found by tests or red teams.</p></div>
+</div>
+</div>
+<p class="s a" style="--i:8; width:1560px">It runs on open weight models inside the customer’s own environment. Customer data never leaves for training unless they opt in. Feeds are checked against signatures and pinned by version.</p>
+<aside>This is the self hosted model you asked for: it learns from attacks on the system and from public sources such as Trivy, and it improves the code. The key word in the design is proposes. The model drafts; people decide. It has three jobs: tuning detection, writing new rules, and drafting code fixes. Public feeds are pulled on a schedule, checked where the publisher signs them, and pinned, so a tampered feed can be spotted and rolled back.</aside>
+</section>

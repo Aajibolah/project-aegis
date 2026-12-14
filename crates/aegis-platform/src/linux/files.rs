@@ -37,7 +37,7 @@ pub(super) fn start(watch: Vec<PathBuf>, sink: EventSink) -> Result<(), Platform
         .name("aegis-fanotify".into())
         .spawn(move || {
             let own = std::process::id();
-            let mut sample = vec![0u8; entropy::ENTROPY_SAMPLE];
+            let mut sample = vec![0u8; entropy::SAMPLE_CHUNK * entropy::SAMPLE_COUNT];
             loop {
                 let events = match fan.read_events() {
                     Ok(events) => events,
@@ -83,16 +83,28 @@ fn describe(
     if !meta.is_file() {
         return None;
     }
-    let n = file.read_at(sample, 0).ok()?;
+    // Several samples across the file, not only its first bytes, so that
+    // intermittent encryption behind a readable header is still seen.
+    let mut taken = Vec::new();
+    for (chunk, offset) in sample
+        .chunks_mut(entropy::SAMPLE_CHUNK)
+        .zip(entropy::sample_offsets(meta.len()))
+    {
+        let n = file.read_at(chunk, offset).ok()?;
+        taken.push(&chunk[..n]);
+    }
+    let content = entropy::assess(&path, &taken);
     Some(SecurityEvent {
         process: info.key,
         ppid: info.ppid,
         timestamp_ms: now_ms(),
         binary: info.binary,
+        identity: info.identity,
         kind: EventKind::FileWrite {
             path,
-            entropy: entropy::shannon(&sample[..n]),
+            entropy: content.entropy,
             bytes: meta.len(),
+            magic_mismatch: content.magic_mismatch,
         },
     })
 }

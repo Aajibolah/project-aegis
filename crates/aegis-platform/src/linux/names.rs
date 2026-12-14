@@ -129,6 +129,7 @@ fn run(fan: OwnedFd, mounts: Vec<Mount>, watch: Vec<PathBuf>, sink: EventSink) {
                 ppid: info.ppid,
                 timestamp_ms: now_ms(),
                 binary: info.binary,
+                identity: info.identity,
                 kind,
             });
             if !sent {

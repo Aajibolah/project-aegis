@@ -1,0 +1,37 @@
+<section id="l6-arch">
+<p class="eyebrow">Lesson 6 · The fleet backend · planned for Release 1 onward</p>
+<h2 class="t">The enterprise design: many agents, one backend</h2>
+<!-- col lefts 0,346,692,1038,1384 w280. Linux 0,20,h140  K8s 0,230  WinMac 0,440 ; Gateway 346,230 ; Keys 346,440 ; Bus 692,230 ; Detect 1038,20 ; Store 1038,230 ; Control 1038,440 ; API 1384,125 ; Dash 1384,335 -->
+<div style="position:relative; width:1664px; height:600px">
+<svg aria-label="Agents connect to the agent gateway, which feeds the event bus; the bus feeds stream detection, the event store and the control database; these serve the public API, which serves the dashboard" style="position:absolute; left:0; top:0" width="1664" height="600" viewBox="0 0 1664 600">
+<defs><marker id="h" orient="auto" markerWidth="5" markerHeight="5" refX="2" refY="2" overflow="visible"><path d="M0 0 L4 2 L0 4 Z" fill="#7C9A8C" stroke="none"/></marker></defs>
+<path d="M280 90 L313 90 L313 300 L338 300" fill="none" stroke="#7C9A8C" stroke-width="4" marker-end="url(#h)"/>
+<path d="M280 300 L313 300" fill="none" stroke="#7C9A8C" stroke-width="4"/>
+<path d="M280 510 L313 510 L313 300" fill="none" stroke="#7C9A8C" stroke-width="4"/>
+<path d="M626 300 L684 300" fill="none" stroke="#7C9A8C" stroke-width="4" marker-end="url(#h)"/>
+<path d="M972 300 L1030 300" fill="none" stroke="#7C9A8C" stroke-width="4" marker-end="url(#h)"/>
+<path d="M1005 300 L1005 90 L1030 90" fill="none" stroke="#7C9A8C" stroke-width="4" marker-end="url(#h)"/>
+<path d="M1005 300 L1005 510 L1030 510" fill="none" stroke="#7C9A8C" stroke-width="4" marker-end="url(#h)"/>
+<path d="M1318 90 L1351 90 L1351 510 L1318 510" fill="none" stroke="#7C9A8C" stroke-width="4"/>
+<path d="M1318 300 L1351 300" fill="none" stroke="#7C9A8C" stroke-width="4"/>
+<path d="M1351 195 L1376 195" fill="none" stroke="#7C9A8C" stroke-width="4" marker-end="url(#h)"/>
+<path d="M1524 265 L1524 327" fill="none" stroke="#7C9A8C" stroke-width="4" marker-end="url(#h)"/>
+<circle cx="140" cy="90" r="11" fill="#00A86B"><animateMotion dur="3s" begin="0s" repeatCount="indefinite" path="M0 0 L173 0 L173 210 L865 210 L865 0 L1038 0"/></circle>
+<circle cx="140" cy="510" r="11" fill="#00A86B"><animateMotion dur="3s" begin="1s" repeatCount="indefinite" path="M0 0 L173 0 L173 -210 L1038 -210"/></circle>
+<circle cx="140" cy="300" r="11" fill="#00A86B"><animateMotion dur="3s" begin="2s" repeatCount="indefinite" path="M0 0 L865 0 L865 210 L1038 210"/></circle>
+</svg>
+<p class="nd a" style="--i:0; left:0px; top:20px; width:280px; height:140px"><b>Linux agent</b><br>eBPF sensors</p>
+<p class="nd a" style="--i:0; left:0px; top:230px; width:280px; height:140px"><b>Kubernetes</b><br>DaemonSet per node</p>
+<p class="nd plan a" style="--i:0; left:0px; top:440px; width:280px; height:140px"><b>Windows, macOS</b><br>Releases 2 and 3</p>
+<p class="nd hot a" style="--i:1; left:346px; top:230px; width:280px; height:140px"><b>Agent gateway</b><br>mutual TLS, enrolment</p>
+<p class="nd a" style="--i:1; left:346px; top:440px; width:280px; height:140px"><b>Keys</b><br>KMS or HSM signs policy</p>
+<p class="nd a" style="--i:2; left:692px; top:230px; width:280px; height:140px"><b>Event bus</b><br>NATS or Kafka</p>
+<p class="nd a" style="--i:3; left:1038px; top:20px; width:280px; height:140px"><b>Stream detection</b><br>across hosts and users</p>
+<p class="nd a" style="--i:3; left:1038px; top:230px; width:280px; height:140px"><b>Event store</b><br>ClickHouse</p>
+<p class="nd a" style="--i:3; left:1038px; top:440px; width:280px; height:140px"><b>Control DB</b><br>PostgreSQL, per tenant</p>
+<p class="nd a" style="--i:4; left:1384px; top:125px; width:280px; height:140px"><b>Public API</b><br>REST, SIEM export</p>
+<p class="nd hot a" style="--i:5; left:1384px; top:335px; width:280px; height:140px"><b>Dashboard</b><br>alerts and approvals</p>
+<p class="lbl f" style="--i:6; left:1384px; top:500px; width:280px">Agents keep protecting if any of this is down</p>
+</div>
+<aside>This is planned design, not code. Each machine runs an agent built on the same Rust core as today. Agents connect to the gateway with mutual TLS, so both sides prove who they are on every connection. The gateway puts events on a bus. Stream detection runs the same detection crates as the agent, but across many hosts and users, which is how lateral movement is spotted. ClickHouse stores searchable history; PostgreSQL holds tenants, incidents, policies and the audit trail, with row level security per tenant. Keys live in a KMS or HSM. The dashboard uses the same public API as customers and integrations, so nothing it does is hidden from audit.</aside>
+</section>

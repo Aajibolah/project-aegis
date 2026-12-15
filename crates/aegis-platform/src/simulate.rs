@@ -32,6 +32,8 @@ pub enum Scenario {
     BackupWipe,
     /// A program installs a cron job and an SSH key.
     Persistence,
+    /// A program with an egress list connects somewhere it may not.
+    Egress,
 }
 
 impl Scenario {
@@ -48,10 +50,14 @@ impl Scenario {
             "decoy" => Some(Self::Decoy),
             "backup-wipe" => Some(Self::BackupWipe),
             "persistence" => Some(Self::Persistence),
+            "egress" => Some(Self::Egress),
             _ => None,
         }
     }
 }
+
+/// A program the simulated daemon has an egress list for (10.0.0.0/8, port 443).
+pub const SIMULATED_EGRESS_PROGRAM: &str = "/usr/bin/backup";
 
 /// Decoy files the simulated daemon pretends to have planted.
 pub const SIMULATED_DECOYS: &[&str] = &[
@@ -203,6 +209,19 @@ pub fn scenario(kind: Scenario, start: u64) -> Vec<SecurityEvent> {
                         entropy: 7.6,
                         bytes: 900_000,
                         magic_mismatch: i % 3 != 0,
+                    },
+                )
+            })
+            .collect(),
+        Scenario::Egress => (0..3)
+            .map(|i| {
+                event(
+                    p,
+                    start + i * 300,
+                    SIMULATED_EGRESS_PROGRAM,
+                    EventKind::NetConnect {
+                        addr: "198.51.100.200".parse().expect("literal"),
+                        port: 4444,
                     },
                 )
             })

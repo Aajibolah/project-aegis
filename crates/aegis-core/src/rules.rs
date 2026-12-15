@@ -39,6 +39,88 @@ impl Exempt {
     }
 }
 
+/// What one program may connect to. A program with an entry here that
+/// connects anywhere else is breaking its own rules, so Aegis acts at once.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct Egress {
+    /// Full path of the program, as the kernel reports it.
+    pub program: PathBuf,
+    /// Allowed destinations: `10.0.0.0/8`, `203.0.113.7`, `10.0.0.0/8:443`,
+    /// `:443` (any address, one port) or `*`.
+    pub allow: Vec<String>,
+}
+
+struct Allowed {
+    net: Option<(std::net::IpAddr, u8)>,
+    port: Option<u16>,
+}
+
+fn parse_allowed(text: &str) -> Option<Allowed> {
+    let text = text.trim();
+    if text == "*" {
+        return Some(Allowed {
+            net: None,
+            port: None,
+        });
+    }
+    let (addr, port) = if let Some(rest) = text.strip_prefix('[') {
+        // [::1]:443
+        let (a, p) = rest.split_once(']')?;
+        (a, p.strip_prefix(':'))
+    } else if text.matches(':').count() == 1 {
+        let (a, p) = text.split_once(':')?;
+        (a, Some(p))
+    } else {
+        (text, None)
+    };
+    let port = match port {
+        Some(p) => Some(p.parse().ok()?),
+        None => None,
+    };
+    let net = if addr.is_empty() {
+        None
+    } else {
+        let (ip, bits) = match addr.split_once('/') {
+            Some((ip, b)) => (ip, Some(b.parse::<u8>().ok()?)),
+            None => (addr, None),
+        };
+        let ip: std::net::IpAddr = ip.parse().ok()?;
+        let max = if ip.is_ipv4() { 32 } else { 128 };
+        let bits = bits.unwrap_or(max);
+        if bits > max {
+            return None;
+        }
+        Some((ip, bits))
+    };
+    Some(Allowed { net, port })
+}
+
+fn in_net(net: (std::net::IpAddr, u8), ip: std::net::IpAddr) -> bool {
+    use std::net::IpAddr::{V4, V6};
+    let (a, b, bits) = match (net.0, ip) {
+        (V4(a), V4(b)) => (u128::from(u32::from(a)), u128::from(u32::from(b)), 32),
+        (V6(a), V6(b)) => (u128::from(a), u128::from(b), 128),
+        // An IPv4 address that arrives as a mapped IPv6 one still counts.
+        (V4(a), V6(b)) => match b.to_ipv4_mapped() {
+            Some(b) => (u128::from(u32::from(a)), u128::from(u32::from(b)), 32),
+            None => return false,
+        },
+        _ => return false,
+    };
+    let keep = u32::from(net.1);
+    keep == 0 || (a >> (bits - keep)) == (b >> (bits - keep))
+}
+
+impl Egress {
+    pub fn permits(&self, ip: std::net::IpAddr, port: u16) -> bool {
+        self.allow
+            .iter()
+            .filter_map(|a| parse_allowed(a))
+            .any(|a| a.port.is_none_or(|p| p == port) && a.net.is_none_or(|n| in_net(n, ip)))
+    }
+}
+
 /// Where alerts are sent besides the dashboard. Everything is off by default.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(default, deny_unknown_fields)]
@@ -167,6 +249,11 @@ pub struct Rules {
     pub vault_keep_days: u64,
     /// Alerts to chat, mail, syslog and webhooks.
     pub notify: Notify,
+    /// Per program lists of where it may connect.
+    pub egress: Vec<Egress>,
+    /// Names asked under one domain within a minute that count as DNS
+    /// tunnelling. 0 turns DNS watching off (it needs root and `--dns`).
+    pub dns_burst: usize,
 }
 
 /// Unix-style text of a path, so rules written for the protected machine
@@ -332,6 +419,8 @@ impl Default for Rules {
             vault_budget_mb: 2048,
             vault_keep_days: 7,
             notify: Notify::default(),
+            egress: Vec::new(),
+            dns_burst: 40,
         }
     }
 }
@@ -366,6 +455,15 @@ impl Rules {
             ));
         }
         self.notify.validate()?;
+        for e in &self.egress {
+            if !unix_text(&e.program).starts_with('/')
+                || e.allow.iter().any(|a| parse_allowed(a).is_none())
+            {
+                return Err(RulesError::Invalid(
+                    "egress programs must be absolute paths and every allow entry must look like 10.0.0.0/8, 203.0.113.7:443, :443 or *",
+                ));
+            }
+        }
         if self.streak_threshold == 0 {
             return Err(RulesError::Invalid("streak_threshold must be at least 1"));
         }

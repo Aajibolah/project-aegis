@@ -145,6 +145,10 @@ enum Command {
         /// them, so a program that does is suspended at once.
         #[arg(long)]
         decoys: bool,
+        /// Read DNS lookups off the wire (Linux, root) to catch tunnelling and
+        /// machine-made names. Names only: it cannot say which program asked.
+        #[arg(long)]
+        dns: bool,
         #[arg(long, default_value = DEFAULT_LISTEN)]
         listen: SocketAddr,
     },
@@ -508,6 +512,7 @@ async fn main() -> Result<()> {
             tier1_block_network,
             guard,
             decoys,
+            dns,
             listen,
         } => {
             // A demo needs no setup: it keeps throwaway state in the temp directory.
@@ -548,6 +553,7 @@ async fn main() -> Result<()> {
                 watch,
                 listen,
                 guard,
+                dns,
             })
             .await?;
         }

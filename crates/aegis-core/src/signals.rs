@@ -17,6 +17,7 @@ pub const DECOY: &str = "decoy_touched";
 pub const LINEAGE: &str = "suspicious_parent";
 pub const BACKUP: &str = "backup_tampering";
 pub const PERSISTENCE: &str = "persistence_change";
+pub const EGRESS: &str = "egress_violation";
 
 /// Places where a program makes itself permanent, matched by prefix.
 const PERSISTENCE_PREFIXES: &[&str] = &[
@@ -58,6 +59,19 @@ pub struct PathSigns {
 
 fn unix(path: &Path) -> String {
     path.to_string_lossy().replace('\\', "/")
+}
+
+/// A program that has an egress list connected somewhere it does not allow.
+pub fn egress_violation(rules: &Rules, kind: &EventKind, binary: &Path) -> bool {
+    let EventKind::NetConnect { addr, port } = kind else {
+        return false;
+    };
+    let me = unix(binary);
+    rules
+        .egress
+        .iter()
+        .filter(|e| unix(&e.program) == me)
+        .any(|e| !e.permits(*addr, *port))
 }
 
 /// True for the places a program changes to survive a reboot or a login.
@@ -138,6 +152,60 @@ pub fn lineage_suspect(rules: &Rules, parent: &Path, child: &Path) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn egress_lists_allow_only_what_they_name() {
+        let rules = Rules {
+            egress: vec![crate::Egress {
+                program: "/usr/bin/backup".into(),
+                allow: vec!["10.0.0.0/8:443".into(), "203.0.113.7".into()],
+            }],
+            ..Rules::default()
+        };
+        rules.validate().unwrap();
+        let go = |ip: &str, port| EventKind::NetConnect {
+            addr: ip.parse().unwrap(),
+            port,
+        };
+        let p = Path::new("/usr/bin/backup");
+        assert!(!egress_violation(&rules, &go("10.2.3.4", 443), p));
+        assert!(!egress_violation(&rules, &go("203.0.113.7", 22), p));
+        assert!(egress_violation(&rules, &go("10.2.3.4", 80), p));
+        assert!(egress_violation(&rules, &go("198.51.100.1", 443), p));
+        assert!(egress_violation(
+            &rules,
+            &go(
+                "::ffff:198.51.100.1"
+                    .parse::<std::net::Ipv6Addr>()
+                    .map(|_| "::ffff:198.51.100.1")
+                    .unwrap(),
+                443
+            ),
+            p
+        ));
+        // A program without a list is unrestricted.
+        assert!(!egress_violation(
+            &rules,
+            &go("198.51.100.1", 443),
+            Path::new("/usr/bin/curl")
+        ));
+        let bad = Rules {
+            egress: vec![crate::Egress {
+                program: "backup".into(),
+                allow: vec![],
+            }],
+            ..Rules::default()
+        };
+        assert!(bad.validate().is_err());
+        let bad = Rules {
+            egress: vec![crate::Egress {
+                program: "/x".into(),
+                allow: vec!["10.0.0.0/40".into()],
+            }],
+            ..Rules::default()
+        };
+        assert!(bad.validate().is_err());
+    }
 
     fn write(path: &str) -> EventKind {
         EventKind::FileWrite {

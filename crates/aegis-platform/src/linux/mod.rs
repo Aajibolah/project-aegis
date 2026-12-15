@@ -13,8 +13,10 @@ use aegis_core::{ProcessIdentity, ProcessKey};
 
 use crate::{procfs, EventSink, PlatformError};
 
+mod dns;
 mod files;
 mod guard;
+pub use dns::start as start_dns;
 mod names;
 mod network;
 mod responder;

@@ -7,6 +7,7 @@ use std::{
 };
 
 use aegis_core::{
+    dns::{name_suspect, TunnelTracker},
     signals, Model, ProcessIdentity, ProcessKey, ProcessWindow, Rules, SecurityEvent, ThreatTier,
 };
 use aegis_crypto::{TokenError, UnlockToken, UsedNonces, VerifyingKey};
@@ -66,6 +67,9 @@ pub enum IncidentKind {
     SensorBlind,
     /// A saved file failed its checksum at startup and was discarded.
     Integrity,
+    /// DNS lookups that look like tunnelling or machine-made names. They belong
+    /// to the machine: reading DNS off the wire cannot say which program asked.
+    Dns,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -205,6 +209,8 @@ pub struct Engine {
     decoys: Option<Decoys>,
     /// Things worth telling people about, taken by the engine loop.
     notices: Vec<Notice>,
+    dns: TunnelTracker,
+    dns_odd: VecDeque<u64>,
     /// Programs approved from the dashboard, kept across restarts.
     approvals: Vec<Approval>,
     /// Told which processes the inline guard should act on. Only in enforce mode.
@@ -251,6 +257,7 @@ fn incident_id() -> String {
 impl Engine {
     pub fn new(config: EngineConfig, detector: Detector, responder: Arc<dyn Responder>) -> Self {
         let exemptions = Exemptions::new(&config.rules.exempt, config.verify_exemptions);
+        let rules_burst = config.rules.dns_burst.max(1);
         Self {
             config,
             detector,
@@ -264,6 +271,8 @@ impl Engine {
             exemptions,
             decoys: None,
             notices: Vec::new(),
+            dns: TunnelTracker::new(60_000, rules_burst),
+            dns_odd: VecDeque::new(),
             approvals: Vec::new(),
             guard: None,
             prepared: HashSet::new(),
@@ -443,6 +452,12 @@ impl Engine {
                 soft
             };
             tracked.timed_floor = tracked.timed_floor.max(level);
+            tracked.timed_until = tracked.timed_until.max(now + 60_000);
+        }
+        if signals::egress_violation(rules, &event.kind, &event.binary) {
+            tracked.signals.insert(signals::EGRESS);
+            // The operator wrote this program's list, so a breach is not a guess.
+            tracked.timed_floor = tracked.timed_floor.max(rules.tier2_at);
             tracked.timed_until = tracked.timed_until.max(now + 60_000);
         }
         if now >= tracked.timed_until {
@@ -673,6 +688,77 @@ impl Engine {
             Path::new("aegis sensors"),
             note,
         );
+    }
+
+    /// One DNS lookup seen on the wire. Opens (or adds to) a machine-level
+    /// incident when names look like tunnelling or machine-generated lookups.
+    pub fn dns_query(&mut self, name: &str, now_ms: u64) {
+        if self.config.rules.dns_burst == 0 {
+            return;
+        }
+        let tunnel = self.dns.observe(name, now_ms);
+        let odd = name_suspect(name);
+        let mut note = None;
+        if let Some(parent) = tunnel {
+            note = Some(format!(
+                "many different names asked under {parent} in a minute, which is how DNS tunnelling carries data"
+            ));
+        }
+        if let Some(why) = odd {
+            self.dns_odd.push_back(now_ms);
+            while self
+                .dns_odd
+                .front()
+                .is_some_and(|t| now_ms.saturating_sub(*t) > 60_000)
+            {
+                self.dns_odd.pop_front();
+            }
+            if self.dns_odd.len() == 5 && note.is_none() {
+                note = Some(format!(
+                    "five {}s in a minute, the last was {}",
+                    why.text(),
+                    name.chars().take(80).collect::<String>()
+                ));
+            }
+        }
+        let Some(note) = note else { return };
+        tracing::warn!("{note}");
+        let now = crate::unix_secs();
+        let open = self
+            .incidents
+            .values_mut()
+            .find(|i| i.kind == IncidentKind::Dns && i.is_open());
+        let (id, fresh) = match open {
+            Some(i) => {
+                i.updated_at = now;
+                push_log(i, note.clone());
+                (i.id.clone(), false)
+            }
+            None => {
+                let id = incident_id();
+                self.incidents.insert(
+                    id.clone(),
+                    Incident {
+                        id: id.clone(),
+                        kind: IncidentKind::Dns,
+                        process: NO_PROCESS,
+                        binary: PathBuf::from("dns lookups"),
+                        identity: ProcessIdentity::default(),
+                        tier: ThreatTier::Alert,
+                        status: IncidentStatus::Alert,
+                        score: 0.6,
+                        opened_at: now,
+                        updated_at: now,
+                        log: vec![note.clone()],
+                    },
+                );
+                (id, true)
+            }
+        };
+        self.dirty = true;
+        if fresh {
+            self.notice("incident", &id, 1, 0.6, Path::new("dns lookups"), note);
+        }
     }
 
     /// Opens an incident saying saved state failed its integrity check. It stays
@@ -1220,6 +1306,64 @@ pub(crate) mod tests {
         let token = UnlockToken::issue(&keys.signing, &id, "host", now / 1000 + 10, 60);
         engine.unlock(&token, now / 1000 + 10).unwrap();
         assert_eq!(engine.take_notices().last().unwrap().kind, "released");
+    }
+
+    #[test]
+    fn breaking_an_egress_list_blocks_the_network() {
+        let keys = OperatorKeys::generate();
+        let config = EngineConfig {
+            rules: Rules {
+                egress: vec![aegis_core::Egress {
+                    program: aegis_platform::simulate::SIMULATED_EGRESS_PROGRAM.into(),
+                    allow: vec!["10.0.0.0/8:443".into()],
+                }],
+                ..Rules::default()
+            },
+            mode: Mode::Enforce,
+            tier1_blocks_network: false,
+            machine_id: "host".into(),
+            operator_key: keys.signing.verifying_key(),
+            verify_exemptions: false,
+        };
+        let mut engine = Engine::new(config, Detector::new(1), Arc::new(Spy::default()));
+        let hits = play(&mut engine, Scenario::Egress, 1000);
+        let last = hits.last().expect("the breach raised nothing");
+        assert!(last.tier >= ThreatTier::NetworkBlock, "{last:?}");
+        assert!(last.signals.contains(&"egress_violation"));
+    }
+
+    #[test]
+    fn dns_tunnelling_opens_one_machine_incident() {
+        let keys = OperatorKeys::generate();
+        let (mut engine, _) = trained(Mode::Enforce, Arc::default(), &keys, 2);
+        for i in 0..200u64 {
+            engine.dns_query("www.example.com", 1000 + i);
+        }
+        assert!(engine
+            .incidents()
+            .iter()
+            .all(|i| i.kind != IncidentKind::Dns));
+        for i in 0..80u64 {
+            engine.dns_query(
+                &format!("{:x}.t.evil-tunnel.example", 0xfeed_0000 + i * 7919),
+                5000 + i * 50,
+            );
+        }
+        let dns: Vec<_> = engine
+            .incidents()
+            .into_iter()
+            .filter(|i| i.kind == IncidentKind::Dns)
+            .collect();
+        assert_eq!(dns.len(), 1);
+        assert!(dns[0].log[0].contains("evil-tunnel.example"));
+        assert_eq!(
+            engine
+                .take_notices()
+                .iter()
+                .filter(|n| n.kind == "incident")
+                .count(),
+            1
+        );
     }
 
     #[test]

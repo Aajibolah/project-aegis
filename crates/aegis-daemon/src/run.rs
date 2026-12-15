@@ -98,6 +98,8 @@ pub struct Options {
     pub listen: SocketAddr,
     /// Turn on the inline guard (needs enforce mode on Linux).
     pub guard: bool,
+    /// Read DNS lookups off the wire (Linux, root).
+    pub dns: bool,
 }
 
 const DECOYS: &str = "decoys.json";
@@ -264,15 +266,26 @@ fn persist(shared: &Shared, state: &StateDir, simulate: bool, baseline: bool) {
     }
 }
 
+/// What the engine loop hands findings to.
+struct Outputs {
+    audit: Option<AuditLog>,
+    notifier: Option<Notifier>,
+    dns_rx: Option<Receiver<(String, u64)>>,
+}
+
 fn engine_loop(
     shared: Arc<Shared>,
     events: Receiver<SecurityEvent>,
     state: StateDir,
     simulate: bool,
     stop: Arc<AtomicBool>,
-    mut audit: Option<AuditLog>,
-    notifier: Option<Notifier>,
+    outputs: Outputs,
 ) {
+    let Outputs {
+        mut audit,
+        notifier,
+        dns_rx,
+    } = outputs;
     let mut saved = Instant::now();
     let threshold = shared.engine().rules().dropped_events_alert;
     let mut window_start = Instant::now();
@@ -294,6 +307,16 @@ fn engine_loop(
             }
             Err(RecvTimeoutError::Timeout) => {}
             Err(RecvTimeoutError::Disconnected) => break,
+        }
+        if let Some(rx) = &dns_rx {
+            let mut taken = 0;
+            while let Ok((name, at)) = rx.try_recv() {
+                shared.engine().dns_query(&name, at);
+                taken += 1;
+                if taken >= 500 {
+                    break;
+                }
+            }
         }
         let notices = shared.engine().take_notices();
         for notice in notices {
@@ -342,6 +365,7 @@ pub async fn run(options: Options) -> Result<()> {
         watch,
         listen,
         guard,
+        dns,
     } = options;
     rules.validate()?;
     if !listen.ip().is_loopback() {
@@ -354,6 +378,10 @@ pub async fn run(options: Options) -> Result<()> {
         rules: if simulate {
             Rules {
                 warmup_events: 600,
+                egress: vec![aegis_core::Egress {
+                    program: aegis_platform::simulate::SIMULATED_EGRESS_PROGRAM.into(),
+                    allow: vec!["10.0.0.0/8:443".into()],
+                }],
                 ..rules
             }
         } else {
@@ -466,6 +494,18 @@ pub async fn run(options: Options) -> Result<()> {
         tick: AtomicU64::new(crate::unix_ms()),
         state_dir: (!simulate).then(|| state.0.clone()),
     });
+    let (dns_tx, dns_rx) = sync_channel::<(String, u64)>(4096);
+    let dns_rx = if dns && !simulate && shared.engine().rules().dns_burst > 0 {
+        match aegis_platform::start_dns(dns_tx) {
+            Ok(_) => Some(dns_rx),
+            Err(e) => {
+                tracing::warn!("DNS watching is off: {e}");
+                None
+            }
+        }
+    } else {
+        None
+    };
     let (audit, notifier) = if simulate {
         (None, None)
     } else {
@@ -488,7 +528,20 @@ pub async fn run(options: Options) -> Result<()> {
         let (shared, state, stop) = (shared.clone(), state.clone(), stop.clone());
         thread::Builder::new()
             .name("aegis-engine".into())
-            .spawn(move || engine_loop(shared, receiver, state, simulate, stop, audit, notifier))?
+            .spawn(move || {
+                engine_loop(
+                    shared,
+                    receiver,
+                    state,
+                    simulate,
+                    stop,
+                    Outputs {
+                        audit,
+                        notifier,
+                        dns_rx,
+                    },
+                )
+            })?
     };
     tracing::info!(?mode, "dashboard and API on http://{listen}");
     let served = axum::serve(listener, router(shared))

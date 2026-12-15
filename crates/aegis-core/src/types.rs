@@ -73,6 +73,13 @@ pub enum EventKind {
         addr: IpAddr,
         port: u16,
     },
+    /// A program started with a command line that matches a known risky
+    /// pattern (removing snapshots, adding accounts, enabling services). Only
+    /// matches are reported, and the text is trimmed by
+    /// `signals::sanitize_command` so secrets in arguments are not kept.
+    Exec {
+        cmdline: String,
+    },
 }
 
 impl EventKind {
@@ -82,6 +89,7 @@ impl EventKind {
             EventKind::FileRename { .. } => "file_rename",
             EventKind::FileDelete { .. } => "file_delete",
             EventKind::NetConnect { .. } => "net_connect",
+            EventKind::Exec { .. } => "exec",
         }
     }
 
@@ -94,6 +102,7 @@ impl EventKind {
             EventKind::NetConnect { addr, port } => {
                 std::net::SocketAddr::new(*addr, *port).to_string()
             }
+            EventKind::Exec { cmdline } => cmdline.clone(),
         }
     }
 }

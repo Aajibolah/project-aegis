@@ -54,7 +54,7 @@ const milestones: Milestone[] = [
     tag: "Next",
     date: "0.5.0",
     title: "Quiet watching",
-    points: ["Week-long runs on real machines, then fixes", "Opt-in telemetry (built): off by default, counters only"],
+    points: ["Week-long runs on real machines, then fixes", "Opt-in telemetry (built): off by default, counters only", "Risky command lines on Linux (built)"],
   },
   {
     stage: "upcoming",

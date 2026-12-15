@@ -32,7 +32,7 @@ Where Aegis is, in plain terms. The full list with reasons is in [docs/ROADMAP.m
 ## Not done yet, from the ideas list
 
 - **Containment on Windows and macOS** (needs a signed driver and Apple's Endpoint Security permission).
-- **TLS connection fingerprints** (JA3/JA4), **SSH brute-force detection**, and detection of new accounts and services created through commands rather than files.
+- **TLS connection fingerprints** (JA3/JA4) and **SSH brute-force detection**. Commands that delete snapshots, add accounts or enable services are already caught on Linux.
 - **btrfs, ZFS or LVM snapshots** before containment. The vault copies files; it does not snapshot a volume.
 - **A fleet web page** and built-in OIDC or SAML sign-in (a proxy does it today).
 - **Hardware key test on a real device.** The OpenSSH key path is tested; the FIDO2 path follows the specification but has not met a physical key.

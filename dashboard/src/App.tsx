@@ -107,6 +107,7 @@ function Simulator({ token }: { token: string }) {
           ["backup-wipe", "Backups deleted"],
           ["persistence", "Planted a cron job"],
           ["egress", "Broke its egress list"],
+          ["command", "Risky command run"],
           ["dns-tunnel", "DNS tunnelling"],
         ].map(([id, label]) => (
           <Button key={id} size="sm" variant="secondary" onClick={() => run(id)}>

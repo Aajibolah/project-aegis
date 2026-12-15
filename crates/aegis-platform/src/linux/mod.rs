@@ -14,6 +14,7 @@ use aegis_core::{ProcessIdentity, ProcessKey};
 use crate::{procfs, EventSink, PlatformError};
 
 mod dns;
+mod exec;
 mod files;
 mod guard;
 pub use dns::start as start_dns;
@@ -105,6 +106,10 @@ pub fn start_sensors(watch: &[PathBuf], sink: EventSink) -> Result<Vec<String>, 
                 started.push(format!("renames and deletes NOT observed ({e})"));
             }
         }
+    }
+    match exec::start(sink.clone()) {
+        Ok(note) => started.push(note),
+        Err(e) => started.push(format!("risky command lines NOT observed ({e})")),
     }
     network::start(sink)?;
     started.push("outbound TCP sampling".into());

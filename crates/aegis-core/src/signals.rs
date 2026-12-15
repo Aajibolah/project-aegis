@@ -19,6 +19,9 @@ pub const BACKUP: &str = "backup_tampering";
 pub const PERSISTENCE: &str = "persistence_change";
 pub const EGRESS: &str = "egress_violation";
 pub const SECOND_OPINION: &str = "second_opinion";
+pub const COMMAND_BACKUP: &str = "command_removes_backups";
+pub const COMMAND_ACCOUNT: &str = "command_adds_account";
+pub const COMMAND_SERVICE: &str = "command_enables_service";
 
 /// Places where a program makes itself permanent, matched by prefix.
 const PERSISTENCE_PREFIXES: &[&str] = &[
@@ -88,7 +91,7 @@ fn touched(kind: &EventKind) -> Vec<&Path> {
     match kind {
         EventKind::FileWrite { path, .. } | EventKind::FileDelete { path } => vec![path],
         EventKind::FileRename { from, to } => vec![from, to],
-        EventKind::NetConnect { .. } => Vec::new(),
+        EventKind::NetConnect { .. } | EventKind::Exec { .. } => Vec::new(),
     }
 }
 
@@ -150,9 +153,169 @@ pub fn lineage_suspect(rules: &Rules, parent: &Path, child: &Path) -> bool {
             .any(|c| matches_name(&child, &c.to_lowercase()))
 }
 
+/// What a command line is trying to do.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CommandSign {
+    /// Deletes snapshots, shadow copies or recovery points.
+    RemovesBackups,
+    /// Creates an account or gives one administrator rights.
+    AddsAccount,
+    /// Turns on a service or scheduled job so it survives a restart.
+    EnablesService,
+}
+
+impl CommandSign {
+    pub fn name(self) -> &'static str {
+        match self {
+            CommandSign::RemovesBackups => COMMAND_BACKUP,
+            CommandSign::AddsAccount => COMMAND_ACCOUNT,
+            CommandSign::EnablesService => COMMAND_SERVICE,
+        }
+    }
+}
+
+/// The program name of an argument vector, without folder or `.exe`.
+fn program(argv: &[&str]) -> String {
+    let first = argv.first().copied().unwrap_or("");
+    let name = first
+        .rsplit(['/', '\\'])
+        .next()
+        .unwrap_or("")
+        .to_lowercase();
+    name.strip_suffix(".exe").unwrap_or(&name).to_string()
+}
+
+/// Whether a command line is one of a few well known risky actions. This
+/// looks at the program name and its arguments only, so a script that merely
+/// mentions the words is not caught. It says nothing about who ran it: an
+/// administrator doing real work matches too, which is why a match is an alert.
+pub fn command_sign(argv: &[&str]) -> Option<CommandSign> {
+    let prog = program(argv);
+    let args: Vec<String> = argv.iter().skip(1).map(|a| a.to_lowercase()).collect();
+    let has = |w: &str| args.iter().any(|a| a == w);
+    let any = |ws: &[&str]| ws.iter().any(|w| has(w));
+    match prog.as_str() {
+        "vssadmin" if has("delete") && any(&["shadows", "shadowstorage"]) => {
+            Some(CommandSign::RemovesBackups)
+        }
+        "wbadmin" if has("delete") => Some(CommandSign::RemovesBackups),
+        "wmic" if has("shadowcopy") && has("delete") => Some(CommandSign::RemovesBackups),
+        "bcdedit" if args.iter().any(|a| a.contains("recoveryenabled")) => {
+            Some(CommandSign::RemovesBackups)
+        }
+        "lvremove" | "vgremove" => Some(CommandSign::RemovesBackups),
+        "zfs" if has("destroy") => Some(CommandSign::RemovesBackups),
+        "btrfs" if has("subvolume") && any(&["delete", "del"]) => Some(CommandSign::RemovesBackups),
+        "snapper" if any(&["delete", "delete-config"]) => Some(CommandSign::RemovesBackups),
+        "tmutil" if any(&["delete", "deletelocalsnapshots", "disable"]) => {
+            Some(CommandSign::RemovesBackups)
+        }
+        "useradd" | "adduser" | "newusers" => Some(CommandSign::AddsAccount),
+        "usermod" => {
+            // `usermod -aG sudo bob`, `-G wheel`, or `-u 0`.
+            let admin = ["sudo", "wheel", "admin", "root"];
+            let group = args.windows(2).any(|w| {
+                (w[0] == "-g" || w[0] == "-ag" || w[0] == "-ga" || w[0] == "--groups")
+                    && w[1].split(',').any(|g| admin.contains(&g))
+            });
+            let root_id = args
+                .windows(2)
+                .any(|w| (w[0] == "-u" || w[0] == "--uid") && w[1] == "0");
+            (group || root_id).then_some(CommandSign::AddsAccount)
+        }
+        "net" | "net1" if has("user") && any(&["/add", "/domain"]) => {
+            Some(CommandSign::AddsAccount)
+        }
+        "net" | "net1" if has("localgroup") && has("administrators") && has("/add") => {
+            Some(CommandSign::AddsAccount)
+        }
+        "systemctl" if any(&["enable", "link"]) => Some(CommandSign::EnablesService),
+        "update-rc.d" if has("enable") || has("defaults") => Some(CommandSign::EnablesService),
+        "chkconfig" if has("on") => Some(CommandSign::EnablesService),
+        "sc" if has("create") => Some(CommandSign::EnablesService),
+        "schtasks" if has("/create") => Some(CommandSign::EnablesService),
+        _ => None,
+    }
+}
+
+/// The program and its first few arguments, for the record. Whatever follows
+/// a password-like option is dropped and the text is cut short, because
+/// command lines often carry secrets.
+pub fn sanitize_command(argv: &[&str]) -> String {
+    let mut out: Vec<String> = Vec::new();
+    let mut hide_next = false;
+    for (i, a) in argv.iter().enumerate().take(6) {
+        let lower = a.to_lowercase();
+        if hide_next {
+            out.push("***".into());
+            hide_next = false;
+            continue;
+        }
+        if i > 0
+            && (lower == "-p"
+                || lower.contains("pass")
+                || lower.contains("secret")
+                || lower.contains("token"))
+        {
+            if let Some((name, _)) = a.split_once('=') {
+                out.push(format!("{name}=***"));
+            } else {
+                out.push((*a).to_string());
+                hide_next = true;
+            }
+            continue;
+        }
+        out.push((*a).to_string());
+    }
+    let mut text = out.join(" ");
+    if argv.len() > 6 {
+        text.push_str(" ...");
+    }
+    text.chars().take(160).collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn risky_commands_are_recognised() {
+        use CommandSign::*;
+        let c = |s: &str| command_sign(&s.split_whitespace().collect::<Vec<_>>());
+        assert_eq!(
+            c("vssadmin.exe delete shadows /all /quiet"),
+            Some(RemovesBackups)
+        );
+        assert_eq!(c("/usr/sbin/lvremove -f vg/snap"), Some(RemovesBackups));
+        assert_eq!(c("zfs destroy tank/data@monday"), Some(RemovesBackups));
+        assert_eq!(c("btrfs subvolume delete /snap/x"), Some(RemovesBackups));
+        assert_eq!(c("/usr/sbin/useradd -m eve"), Some(AddsAccount));
+        assert_eq!(c("usermod -aG sudo eve"), Some(AddsAccount));
+        assert_eq!(c("usermod -u 0 eve"), Some(AddsAccount));
+        assert_eq!(c("net user eve Passw0rd /add"), Some(AddsAccount));
+        assert_eq!(
+            c("systemctl enable --now evil.service"),
+            Some(EnablesService)
+        );
+        assert_eq!(c("schtasks /create /tn x /tr y"), Some(EnablesService));
+        // Ordinary use is left alone.
+        assert_eq!(c("usermod -aG docker eve"), None);
+        assert_eq!(c("systemctl status ssh"), None);
+        assert_eq!(c("zfs list"), None);
+        assert_eq!(c("echo vssadmin delete shadows"), None);
+        assert_eq!(c("ls"), None);
+        assert_eq!(command_sign(&[]), None);
+    }
+
+    #[test]
+    fn secrets_in_arguments_are_not_kept() {
+        let a = ["usermod", "-p", "$6$abc", "eve"];
+        assert_eq!(sanitize_command(&a), "usermod -p *** eve");
+        let b = ["tool", "--password=hunter2", "x"];
+        assert_eq!(sanitize_command(&b), "tool --password=*** x");
+        let long: Vec<&str> = std::iter::repeat_n("a", 12).collect();
+        assert!(sanitize_command(&long).ends_with(" ..."));
+    }
 
     #[test]
     fn egress_lists_allow_only_what_they_name() {

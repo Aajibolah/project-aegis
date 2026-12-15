@@ -8,7 +8,8 @@ use std::{
 
 use aegis_core::{
     dns::{name_suspect, TunnelTracker},
-    signals, Model, ProcessIdentity, ProcessKey, ProcessWindow, Rules, SecurityEvent, ThreatTier,
+    signals, EventKind, Model, ProcessIdentity, ProcessKey, ProcessWindow, Rules, SecurityEvent,
+    ThreatTier,
 };
 use aegis_crypto::{TokenError, UnlockToken, UsedNonces, VerifyingKey};
 use aegis_ml::{Detector, Scores};
@@ -427,6 +428,14 @@ impl Engine {
             self.exempt_events += 1;
             return None;
         }
+        // A command line only matters if it is one of the known risky ones.
+        let command = match &event.kind {
+            EventKind::Exec { cmdline } => {
+                let argv: Vec<&str> = cmdline.split_whitespace().collect();
+                Some(signals::command_sign(&argv).filter(|_| self.config.rules.command_watch)?)
+            }
+            _ => None,
+        };
         self.events_total += 1;
         if self.events_total.is_multiple_of(1000) || self.processes.len() > MAX_TRACKED {
             self.evict(event.timestamp_ms);
@@ -502,6 +511,11 @@ impl Engine {
             tracked.timed_floor = tracked.timed_floor.max(level);
             tracked.timed_until = tracked.timed_until.max(now + 60_000);
         }
+        if let Some(sign) = command {
+            tracked.signals.insert(sign.name());
+            tracked.timed_floor = tracked.timed_floor.max(soft);
+            tracked.timed_until = tracked.timed_until.max(now + 60_000);
+        }
         if signals::egress_violation(rules, &event.kind, &event.binary) {
             tracked.signals.insert(signals::EGRESS);
             // The operator wrote this program's list, so a breach is not a guess.
@@ -529,8 +543,9 @@ impl Engine {
             }
             // Between the two the streak holds.
         }
-        if decoy {
-            // Nothing legitimate touches bait, so there is no streak to wait for.
+        if decoy || command.is_some() {
+            // Bait is never touched legitimately, and a command is one event
+            // from a program that may exit at once, so there is no streak to wait for.
             tracked.view.streak = tracked.view.streak.max(rules.streak_threshold);
         }
         let seen: Vec<&'static str> = tracked.signals.iter().copied().collect();
@@ -1392,6 +1407,30 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn a_risky_command_raises_an_alert_and_never_contains() {
+        let keys = OperatorKeys::generate();
+        let (mut engine, now) = trained(Mode::Enforce, Arc::default(), &keys, 3);
+        let ev = |cmd: &str, pid: u32| SecurityEvent {
+            process: ProcessKey { pid, start_time: 1 },
+            ppid: 1,
+            timestamp_ms: now + 10,
+            binary: "/usr/sbin/useradd".into(),
+            identity: ProcessIdentity::default(),
+            parent_binary: None,
+            kind: EventKind::Exec {
+                cmdline: cmd.into(),
+            },
+        };
+        // An ordinary command is ignored.
+        assert!(engine.handle(&ev("systemctl status ssh", 9001)).is_none());
+        let hit = engine
+            .handle(&ev("useradd -m eve", 9002))
+            .expect("no record");
+        assert_eq!(hit.tier, ThreatTier::Alert, "{hit:?}");
+        assert!(hit.signals.contains(&"command_adds_account"));
+    }
+
+    #[test]
     fn dns_tunnelling_opens_one_machine_incident() {
         let keys = OperatorKeys::generate();
         let (mut engine, _) = trained(Mode::Enforce, Arc::default(), &keys, 2);
@@ -1543,6 +1582,7 @@ pub(crate) mod tests {
             (Scenario::Lineage, "odd_parent"),
             (Scenario::BackupWipe, "backup_tampering"),
             (Scenario::Persistence, "persistence"),
+            (Scenario::Command, "command"),
         ] {
             let keys = OperatorKeys::generate();
             let (mut engine, now) = trained(Mode::Enforce, Arc::default(), &keys, 4);

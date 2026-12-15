@@ -16,7 +16,7 @@ Where Aegis is, in plain terms. The full list with reasons is in [docs/ROADMAP.m
 - **Hardware keys** (OpenSSH, FIDO2) for unlock and approval.
 - **Second opinion** from a trained random forest, and the **aegis-bench** harness with published numbers.
 - **Fleet server** with roles, SSO through a proxy, and operator-signed policy.
-- **Detection-only agent** for Windows and macOS.
+- **Detection-only agent** for Windows (macOS compiles but is unverified).
 - **Signed build attestations and a parts list** on releases.
 
 ## Next

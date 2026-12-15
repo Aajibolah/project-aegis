@@ -28,7 +28,7 @@ const guardrails = [
 ]
 
 const roadmap = [
-  ["Done", "Preview, version 0.4.0", "Anomaly engine, dashboard, and on Linux: write, rename, delete and network monitoring, freezing that a signal cannot undo, signed unlock and approvals (including hardware keys), an optional inline guard with a vault, decoy files and other warning signs, egress lists and DNS watching, alerts to chat, mail and syslog, a tamper-evident audit log, a fleet server with signed policy, a test harness, and a detection-only agent for Windows and macOS."],
+  ["Done", "Preview, version 0.4.0", "Anomaly engine, dashboard, and on Linux: write, rename, delete and network monitoring, freezing that a signal cannot undo, signed unlock and approvals (including hardware keys), an optional inline guard with a vault, decoy files and other warning signs, egress lists and DNS watching, alerts to chat, mail and syslog, a tamper-evident audit log, a fleet server with signed policy, a test harness, and a detection-only agent for Windows."],
   ["Next", "Quiet watching", "Week-long watch-only runs on real machines, then fixes for false alarms."],
   ["Then", "Proven and deeper", "Tuning, tests against realistic attacks, eBPF sensors, copy-on-write snapshots, TPM sealing tried on real hardware, and opt-in telemetry (off by default, counters only)."],
   ["Later", "Stopping programs on Windows and macOS", "Windows and macOS now detect only. Containing a program there depends on driver signing and Apple's Endpoint Security entitlement."],

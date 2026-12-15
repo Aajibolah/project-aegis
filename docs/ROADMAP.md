@@ -12,7 +12,7 @@ Ordered by what stands between the preview and something you can rely on. Backgr
 - First tagged preview, `v0.1.0`, with downloads that CI installs on clean Linux machines before drafting.
 - Version 0.2.1: the Approve program button and folder exceptions.
 - Version 0.3.0: inline guard and vault (a first step toward in kernel blocking, using fanotify permission events), signed saved state with a TPM-ready key.
-- Version 0.4.0: decoys, lineage, backup and persistence signs; egress lists and DNS watch; alerts; audit log; hardware keys; second-opinion forest; `aegis-bench`; fleet server and signed policy; detection-only Windows and macOS agent; build attestations and SBOM. See the "Ideas" list below for what is and is not finished.
+- Version 0.4.0: decoys, lineage, backup and persistence signs; egress lists and DNS watch; alerts; audit log; hardware keys; second-opinion forest; `aegis-bench`; fleet server and signed policy; detection-only Windows agent (macOS unverified); build attestations and SBOM. See the "Ideas" list below for what is and is not finished.
 - Version 0.2.0, Phase A of the [capability review](planning/capability-review-and-security-roadmap.md): full path exemptions, beacons on common ports, sampled file contents and type checks, cgroup freezer suspension, early process groups against double fork escape, user identity on events, sensor blind alerts, keys made off the machine, tier renames.
 
 ## Next, in order
@@ -46,6 +46,6 @@ Status of each: **built**, **partly built** (what is missing is stated), or **no
 9. Persistence and spread: **partly built**. Writes to cron, systemd, startup files and SSH keys are caught. New accounts through commands, services started by command, and SSH brute forcing are not.
 10. Tamper-evident log and signed rule updates: **built**. The log cannot show entries cut off its end unless the last checksum was kept elsewhere.
 11. Fleet console: **partly built**. Server, roles, proxy SSO and signed policy work through a JSON API and CLI. No web page, no built-in OIDC.
-12. Windows and macOS agents: **partly built**. Detection only, no program attribution, no containment.
+12. Windows and macOS agents: **partly built**. Windows detection works (tested with real file changes); macOS compiles but is unverified. Detection only, no program attribution, no containment.
 13. Public evaluation harness: **built** (`aegis-bench`, in CI, `docs/BENCHMARKS.md`). The attacks are imitations.
 14. Distribution and trust: **partly built**. Build attestations, SBOM and checksums are produced by the release workflow. Package repositories and an outside audit are not done.

@@ -336,6 +336,9 @@ impl ProcessWindow {
                 destructive: true,
                 mutated: false,
             }),
+            // A command line says what a program was asked to do. It is judged
+            // by `signals`, and carries nothing the learned model uses.
+            EventKind::Exec { .. } => {}
             EventKind::NetConnect { addr, port } => {
                 if self.net.len() == MAX_ENTRIES {
                     self.net.pop_front();

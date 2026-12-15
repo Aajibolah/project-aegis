@@ -26,6 +26,16 @@ Deleting or rewriting files in backup folders (`/var/backups`, `/mnt/backup`, an
 
 A new cron job, systemd unit, `rc.local`, `ld.so.preload`, shell start-up file or SSH key is how a program survives a reboot. Aegis watches those places on its own (switch off with `persistence_watch = false`) and raises an alert when a program it does not trust writes there. Package managers and your configuration tools are listed in `persistence_trusted`.
 
+## Risky commands
+
+On Linux, Aegis hears when a program starts and looks at its command line. Only a short list of known risky actions is reported, and each raises an alert (never containment on its own):
+
+- **Removing snapshots or backups:** `lvremove`, `vgremove`, `zfs destroy`, `btrfs subvolume delete`, `snapper delete`, and the Windows and macOS equivalents (`vssadmin delete shadows`, `wbadmin delete`, `tmutil delete`).
+- **Adding an account:** `useradd`, `adduser`, `newusers`, `usermod -aG sudo` (or `wheel`, `admin`, `root`), `usermod -u 0`.
+- **Turning on a service:** `systemctl enable` or `link`, `update-rc.d`, `chkconfig ... on`.
+
+Only the program and its first few arguments are kept, and whatever follows a password-like option is replaced with `***`. An administrator doing real work matches too, so approve the program or switch it off with `command_watch = false`. With root, the kernel reports every start, even a command that lasts a few milliseconds. Without root Aegis scans every 100 ms and can miss very short commands. Only Linux reports these; the dashboard has a **Risky command run** button to see one.
+
 ## Limits
 
 - These are signs, not proof. A real backup tool you wrote yourself will trigger the backup sign. Approve it from the incident, or add it to the exceptions.

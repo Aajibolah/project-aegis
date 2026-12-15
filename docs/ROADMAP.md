@@ -16,7 +16,7 @@ What Aegis does today, what is being worked on, and what is waiting on something
 
 - **A quiet week on real machines.** Run in dry run on two Linux machines, look at every alarm, tune from what turns up.
 - **Opt-in telemetry** (built). Off by default, one setting to turn on, `aegisd telemetry show` prints the exact message first. Totals only; never file names, program names, addresses or contents.
-- **More warning signs.** Shadow-copy and snapshot deletion by command, new accounts and services created by command, SSH brute forcing.
+- **More warning signs.** Snapshot deletion, new accounts and enabled services by command (built, Linux). SSH brute forcing is still to do.
 
 ## After that
 

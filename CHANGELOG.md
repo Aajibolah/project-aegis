@@ -1,5 +1,9 @@
 # Changelog
 
+## 2026-12-15 WCAST: risky command lines (unreleased)
+
+- **Risky commands.** On Linux the daemon now hears when a program starts (kernel process connector with root, a 100 ms `/proc` scan without) and raises an alert for a short list of known commands: deleting snapshots (`lvremove`, `zfs destroy`, `btrfs subvolume delete`, `snapper delete`), adding accounts (`useradd`, `usermod -aG sudo`) and enabling services (`systemctl enable`). New event type `exec`, kept short and with password-like arguments hidden. Alert only; `command_watch = false` turns it off. The dashboard simulator has a **Risky command run** button.
+
 ## 2026-12-15 WCAST: opt-in telemetry (unreleased)
 
 - **Telemetry**, off by default. Set `[telemetry] enabled = true` and an `endpoint` (your own collector) in the rules; the daemon then posts counters every `interval_hours` (default 24). The message has the version, platform, mode, uptime, event total and incident counts by tier, and nothing else. `aegisd telemetry show` prints it, and `GET /api/telemetry` shows the live one. Signed policy cannot turn it on or off.

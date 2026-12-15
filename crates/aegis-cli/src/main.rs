@@ -46,6 +46,47 @@ struct Server {
 }
 
 #[derive(Subcommand)]
+enum FleetAction {
+    /// Prepare a folder for the fleet server: copies the operator's public key
+    /// and writes `fleet.toml` with a fresh admin and viewer token.
+    Init {
+        /// The operator.pub file (the public half only).
+        #[arg(long)]
+        operator_pub: PathBuf,
+        /// Names of the machines that will report. Each gets its own token.
+        #[arg(long)]
+        agent: Vec<String>,
+    },
+    /// Run the server. It speaks plain HTTP: keep it on loopback behind a TLS proxy.
+    Serve {
+        #[arg(long, default_value = "127.0.0.1:7900")]
+        listen: SocketAddr,
+        /// Allow a non-loopback address (only if the network in front is encrypted).
+        #[arg(long)]
+        allow_remote: bool,
+    },
+    /// Show machines and recent alerts from a running server.
+    Status {
+        #[arg(long)]
+        url: String,
+        /// A viewer or admin token.
+        #[arg(long)]
+        token: String,
+    },
+    /// Publish a signed policy file to the server.
+    Publish {
+        #[arg(long)]
+        url: String,
+        /// An admin token.
+        #[arg(long)]
+        token: String,
+        /// Output of `aegisd policy sign`.
+        #[arg(long)]
+        policy: PathBuf,
+    },
+}
+
+#[derive(Subcommand)]
 enum SshKeyAction {
     /// Allow an SSH public key (a `.pub` file) to sign unlock and approval tokens.
     Add {
@@ -162,6 +203,21 @@ enum Command {
         dns: bool,
         #[arg(long, default_value = DEFAULT_LISTEN)]
         listen: SocketAddr,
+    },
+    /// Run or use a fleet server: many machines, one signed policy.
+    Fleet {
+        #[command(subcommand)]
+        action: FleetAction,
+    },
+    /// Sign a rules file so agents will accept it (run where the operator key is kept).
+    PolicySign {
+        #[arg(long)]
+        key: PathBuf,
+        #[arg(long)]
+        rules: PathBuf,
+        /// Must be higher than the last published version.
+        #[arg(long)]
+        version: u64,
     },
     /// SSH keys, including hardware keys, that may sign tokens.
     SshKey {
@@ -350,6 +406,105 @@ fn ssh_token(
     }
     let signature = fs::read_to_string(dir.path().join("payload.sig"))?;
     Ok(UnlockToken::from_ssh(payload, signature))
+}
+
+async fn fleet(state: &StateDir, action: FleetAction) -> Result<()> {
+    match action {
+        FleetAction::Init {
+            operator_pub,
+            agent,
+        } => {
+            fs::create_dir_all(&state.0)?;
+            fs::copy(&operator_pub, state.file("operator.pub"))?;
+            let secret = || hex::encode(rand::random::<[u8; 24]>());
+            let mut text = String::from(
+                "# Tokens for the fleet server. Keep this file private.
+# sso_header = \"X-Forwarded-User\"
+# [[user]]
+# name = \"alice\"
+# role = \"admin\"
+
+",
+            );
+            let mut shown = Vec::new();
+            for (name, role) in agent
+                .iter()
+                .map(|a| (a.as_str(), "agent"))
+                .chain([("viewer", "viewer"), ("admin", "admin")])
+            {
+                let s = secret();
+                text.push_str(&format!(
+                    "[[token]]
+name = \"{name}\"
+role = \"{role}\"
+secret = \"{s}\"
+
+"
+                ));
+                shown.push(format!("{role:<7} {name:<16} {s}"));
+            }
+            aegis_crypto::keys::write_private_file(&state.file("fleet.toml"), text.as_bytes())?;
+            println!(
+                "Wrote {}. Give each machine its own line:",
+                state.file("fleet.toml").display()
+            );
+            for line in shown {
+                println!("  {line}");
+            }
+        }
+        FleetAction::Serve {
+            listen,
+            allow_remote,
+        } => {
+            aegis_daemon::fleet::serve(state.clone(), listen, allow_remote).await?;
+        }
+        FleetAction::Status { url, token } => {
+            let get = |path: &str| -> Result<serde_json::Value> {
+                Ok(ureq::get(&format!("{}{path}", url.trim_end_matches('/')))
+                    .set("Authorization", &format!("Bearer {token}"))
+                    .call()?
+                    .into_json()?)
+            };
+            for m in get("/fleet/machines")?.as_array().into_iter().flatten() {
+                println!(
+                    "{:<20} v{:<8} policy {:<4} alerts {:<4} last seen {}s ago",
+                    m["name"].as_str().unwrap_or("?"),
+                    m["version"].as_str().unwrap_or("?"),
+                    m["policy_version"],
+                    m["notices"],
+                    unix_secs().saturating_sub(m["last_seen"].as_u64().unwrap_or(0))
+                );
+            }
+            println!(
+                "
+Recent alerts:"
+            );
+            for n in get("/fleet/notices")?
+                .as_array()
+                .into_iter()
+                .flatten()
+                .take(15)
+            {
+                println!(
+                    "  {} tier {} {} {}",
+                    n["machine"].as_str().unwrap_or("?"),
+                    n["notice"]["tier"],
+                    n["notice"]["binary"].as_str().unwrap_or("?"),
+                    n["notice"]["summary"].as_str().unwrap_or("")
+                );
+            }
+        }
+        FleetAction::Publish { url, token, policy } => {
+            let body: serde_json::Value = serde_json::from_str(&fs::read_to_string(&policy)?)?;
+            let r: serde_json::Value =
+                ureq::put(&format!("{}/fleet/policy", url.trim_end_matches('/')))
+                    .set("Authorization", &format!("Bearer {token}"))
+                    .send_json(body)?
+                    .into_json()?;
+            println!("Published version {}.", r["version"]);
+        }
+    }
+    Ok(())
 }
 
 fn ssh_key(state: &StateDir, action: SshKeyAction) -> Result<()> {
@@ -736,6 +891,19 @@ async fn main() -> Result<()> {
             println!("{}", serde_json::to_string(&token)?);
         }
         Command::SshKey { action } => ssh_key(&state, action)?,
+        Command::Fleet { action } => fleet(&state, action).await?,
+        Command::PolicySign {
+            key,
+            rules,
+            version,
+        } => {
+            let text = fs::read_to_string(&rules)?;
+            Rules::from_toml(&text)?.validate()?;
+            let keys = OperatorKeys::load(&key)?;
+            let policy =
+                aegis_crypto::SignedPolicy::sign(&keys.signing, version, unix_secs(), &text);
+            println!("{}", serde_json::to_string(&policy)?);
+        }
         Command::VerifyToken { token } => {
             let public = OperatorKeys::load_public(&state.file("operator.pub"))?;
             let request = read_token(&token)?.verify(

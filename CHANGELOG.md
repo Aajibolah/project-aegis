@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026-12-15 WCAST: fleet server and signed policy (unreleased)
+
+- **Signed policy.** `aegisd policy-sign` signs a rules file with the operator key. Agents check the signature, the rules and a rising version, then apply it; the machine's own `[notify]` section is never replaced. The one in force is saved as `applied-policy.json` and checked again at start.
+- **Fleet server.** `aegisd fleet init|serve|status|publish`. Agents report alerts and check in once a minute (`notify.fleet_url`, `fleet_token`). It holds no signing key, so a hacked server cannot change what agents do. Roles: agent, viewer, admin; sign-in by token or by an SSO proxy header trusted only from loopback. No web page yet, no built-in OIDC, plain HTTP behind a TLS proxy.
+
 ## 2026-12-15 WCAST: hardware keys, second opinion and the test harness (unreleased)
 
 - **Hardware keys.** A YubiKey or other OpenSSH key can sign unlock and approval tokens: `aegisd ssh-key add`, `sign-unlock --ssh-key`, `sign-exempt --ssh-key`. Aegis verifies the OpenSSH signature itself (`ssh-ed25519` and `sk-ssh-ed25519@openssh.com`, touch required), under separate names for unlock and approval. Tested with real OpenSSH signatures; the hardware key path is built from the specification and not yet tried on a physical key.

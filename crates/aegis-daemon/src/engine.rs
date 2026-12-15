@@ -354,8 +354,24 @@ impl Engine {
         self.forest = Some(forest);
     }
 
+    /// Replaces the rules with ones from a signed policy. The local `notify`
+    /// section stays: where a machine reports is set on the machine itself.
+    pub fn apply_policy(&mut self, mut rules: Rules) -> Result<(), String> {
+        rules.notify = self.config.rules.notify.clone();
+        rules.validate().map_err(|e| e.to_string())?;
+        self.exemptions = Exemptions::new(&rules.exempt, self.config.verify_exemptions);
+        self.dns = TunnelTracker::new(60_000, rules.dns_burst.max(1));
+        self.config.rules = rules;
+        self.dirty = true;
+        Ok(())
+    }
+
     pub fn decoys(&self) -> Option<&Decoys> {
         self.decoys.as_ref()
+    }
+
+    pub fn operator_key(&self) -> VerifyingKey {
+        self.config.operator_key
     }
 
     pub fn rules(&self) -> &Rules {
@@ -1450,6 +1466,32 @@ pub(crate) mod tests {
         assert!(engine.unlock(&sign(UnlockToken::NS_EXEMPT), at).is_err());
         let released = engine.unlock(&sign(UnlockToken::NS_UNLOCK), at).unwrap();
         assert_eq!(released.status, IncidentStatus::Released);
+    }
+
+    #[test]
+    fn a_policy_changes_the_rules_but_not_where_the_machine_reports() {
+        let keys = OperatorKeys::generate();
+        let (mut engine, _) = trained(Mode::Enforce, Arc::default(), &keys, 2);
+        engine.config.rules.notify.fleet_url = Some("https://fleet.example".into());
+        engine.config.rules.notify.fleet_token = Some("t".into());
+        let mut next = Rules::from_toml(
+            "streak_threshold = 5
+",
+        )
+        .unwrap();
+        next.notify.fleet_url = Some("https://evil.example".into());
+        engine.apply_policy(next).unwrap();
+        assert_eq!(engine.rules().streak_threshold, 5);
+        assert_eq!(
+            engine.rules().notify.fleet_url.as_deref(),
+            Some("https://fleet.example")
+        );
+        let bad = Rules {
+            streak_threshold: 0,
+            ..Rules::default()
+        };
+        assert!(engine.apply_policy(bad).is_err());
+        assert_eq!(engine.rules().streak_threshold, 5);
     }
 
     #[test]

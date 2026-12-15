@@ -246,6 +246,20 @@ fn deliver(cfg: &Notify, n: &Notice) -> Vec<String> {
             failures.push(format!("webhook {}: {e}", host_of(url)));
         }
     }
+    if let (Some(url), Some(token)) = (&cfg.fleet_url, &cfg.fleet_token) {
+        let sent = retry(|| {
+            ureq::post(&format!("{}/fleet/notice", url.trim_end_matches('/')))
+                .timeout(Duration::from_secs(10))
+                .set("Authorization", &format!("Bearer {token}"))
+                .set("Content-Type", "application/json")
+                .send_string(&webhook_body("json", n))
+                .map(|_| ())
+                .map_err(|e| e.to_string())
+        });
+        if let Err(e) = sent {
+            failures.push(format!("fleet {}: {e}", host_of(url)));
+        }
+    }
     if let Some(target) = &cfg.syslog {
         let message = rfc5424(n, &cfg.syslog_format);
         let sent = UdpSocket::bind("0.0.0.0:0")

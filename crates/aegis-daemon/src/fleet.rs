@@ -4,7 +4,7 @@
 //! fetch policy. The server stores what it is sent and shows it to people who
 //! hold a viewer or admin role. It holds **no signing key**, so a stolen
 //! server cannot change what agents do: policy is signed by the operator
-//! offline (`aegisd policy sign`) and every agent checks the signature itself.
+//! offline (`aegisd policy-sign`) and every agent checks the signature itself.
 //!
 //! Roles: `agent` (a machine; can report and fetch policy), `viewer` (read
 //! everything), `admin` (also publish a new signed policy). People can come
@@ -36,7 +36,20 @@ use axum::{
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 
-use crate::{audit::AuditLog, notify::Notice, state::StateDir};
+use crate::{audit::AuditLog, state::StateDir};
+
+/// What an agent reports. Owned text, because it arrives over the network.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Notice {
+    pub at: u64,
+    pub machine: String,
+    pub kind: String,
+    pub incident: String,
+    pub tier: u8,
+    pub score: f64,
+    pub binary: String,
+    pub summary: String,
+}
 
 const MAX_NOTICES: usize = 5000;
 const POLICY_FILE: &str = "fleet-policy.json";
@@ -159,16 +172,26 @@ impl Fleet {
                 .tokens
                 .iter()
                 .find(|e| constant_time_eq(e.secret.as_bytes(), t.as_bytes()))
-                .map(|e| Who { name: e.name.clone(), role: e.role });
+                .map(|e| Who {
+                    name: e.name.clone(),
+                    role: e.role,
+                });
         }
         // Only a proxy on this machine may vouch for a person.
-        let header = self.config.sso_header.as_ref().filter(|_| from.ip().is_loopback())?;
+        let header = self
+            .config
+            .sso_header
+            .as_ref()
+            .filter(|_| from.ip().is_loopback())?;
         let user = headers.get(header)?.to_str().ok()?;
         self.config
             .users
             .iter()
             .find(|u| u.name == user)
-            .map(|u| Who { name: u.name.clone(), role: u.role })
+            .map(|u| Who {
+                name: u.name.clone(),
+                role: u.role,
+            })
     }
 }
 
@@ -191,7 +214,10 @@ async fn authenticate(
             request.extensions_mut().insert(who);
             next.run(request).await
         }
-        None => fail(StatusCode::UNAUTHORIZED, "sign in with a token or through the SSO proxy"),
+        None => fail(
+            StatusCode::UNAUTHORIZED,
+            "sign in with a token or through the SSO proxy",
+        ),
     }
 }
 
@@ -223,34 +249,49 @@ async fn heartbeat(
         return r;
     }
     let mut inner = app.inner();
-    let m = inner.machines.entry(who.name.clone()).or_insert_with(|| Machine {
-        name: who.name.clone(),
-        last_seen: 0,
-        version: String::new(),
-        policy_version: 0,
-        notices: 0,
-    });
+    let m = inner
+        .machines
+        .entry(who.name.clone())
+        .or_insert_with(|| Machine {
+            name: who.name.clone(),
+            last_seen: 0,
+            version: String::new(),
+            policy_version: 0,
+            notices: 0,
+        });
     m.last_seen = now();
     m.version = h.version.chars().take(40).collect();
     m.policy_version = h.policy_version;
     StatusCode::NO_CONTENT.into_response()
 }
 
-async fn notice(State(app): State<App>, Extension(who): Extension<Who>, Json(n): Json<Notice>) -> Response {
+async fn notice(
+    State(app): State<App>,
+    Extension(who): Extension<Who>,
+    Json(n): Json<Notice>,
+) -> Response {
     if let Err(r) = need(&who, &[Role::Agent]) {
         return r;
     }
     let mut inner = app.inner();
     if let Some(log) = inner.audit.as_mut() {
         // The agent's name comes from its token, never from what it claims.
-        let detail = format!("{} {}", who.name, serde_json::to_string(&n).unwrap_or_default());
+        let detail = format!(
+            "{} {}",
+            who.name,
+            serde_json::to_string(&n).unwrap_or_default()
+        );
         let _ = log.append("fleet_notice", &detail);
     }
     if let Some(m) = inner.machines.get_mut(&who.name) {
         m.notices += 1;
         m.last_seen = now();
     }
-    inner.notices.push_back(Stored { machine: who.name, received_at: now(), notice: n });
+    inner.notices.push_back(Stored {
+        machine: who.name,
+        received_at: now(),
+        notice: n,
+    });
     while inner.notices.len() > MAX_NOTICES {
         inner.notices.pop_front();
     }
@@ -268,7 +309,16 @@ async fn notices(State(app): State<App>, Extension(who): Extension<Who>) -> Resp
     if let Err(r) = need(&who, &[Role::Viewer, Role::Admin]) {
         return r;
     }
-    Json(app.inner().notices.iter().rev().take(500).cloned().collect::<Vec<_>>()).into_response()
+    Json(
+        app.inner()
+            .notices
+            .iter()
+            .rev()
+            .take(500)
+            .cloned()
+            .collect::<Vec<_>>(),
+    )
+    .into_response()
 }
 
 async fn get_policy(State(app): State<App>, Extension(_who): Extension<Who>) -> Response {
@@ -290,20 +340,33 @@ async fn put_policy(
         Ok(b) => b,
         Err(e) => return fail(StatusCode::BAD_REQUEST, &e.to_string()),
     };
-    if aegis_core::Rules::from_toml(&body.rules_toml).and_then(|r| r.validate().map(|()| r)).is_err() {
+    if aegis_core::Rules::from_toml(&body.rules_toml)
+        .and_then(|r| r.validate().map(|()| r))
+        .is_err()
+    {
         return fail(StatusCode::BAD_REQUEST, "the rules inside are not valid");
     }
     let mut inner = app.inner();
-    if let Some(old) = inner.policy.as_ref().and_then(|p| p.verify(&app.operator_key).ok()) {
+    if let Some(old) = inner
+        .policy
+        .as_ref()
+        .and_then(|p| p.verify(&app.operator_key).ok())
+    {
         if body.version <= old.version {
-            return fail(StatusCode::CONFLICT, "the version must be higher than the published one");
+            return fail(
+                StatusCode::CONFLICT,
+                "the version must be higher than the published one",
+            );
         }
     }
     if let Err(e) = app.state.save_json(POLICY_FILE, &policy) {
         return fail(StatusCode::INTERNAL_SERVER_ERROR, &e.to_string());
     }
     if let Some(log) = inner.audit.as_mut() {
-        let _ = log.append("fleet_policy", &format!("{} published version {}", who.name, body.version));
+        let _ = log.append(
+            "fleet_policy",
+            &format!("{} published version {}", who.name, body.version),
+        );
     }
     inner.policy = Some(policy);
     Json(json!({ "version": body.version })).into_response()
@@ -325,22 +388,30 @@ pub async fn serve(state: StateDir, listen: SocketAddr, allow_remote: bool) -> R
     if !listen.ip().is_loopback() && !allow_remote {
         bail!("the fleet server speaks plain HTTP; listen on loopback behind a TLS proxy, or pass --allow-remote if the network in front is already encrypted");
     }
-    let text = std::fs::read_to_string(state.file("fleet.toml"))
-        .with_context(|| format!("create {} first (see the Fleet docs page)", state.file("fleet.toml").display()))?;
+    let text = std::fs::read_to_string(state.file("fleet.toml")).with_context(|| {
+        format!(
+            "create {} first (see the Fleet docs page)",
+            state.file("fleet.toml").display()
+        )
+    })?;
     let config = FleetConfig::parse(&text)?;
     let key = aegis_crypto::OperatorKeys::load_public(&state.file("operator.pub"))
         .context("the fleet folder needs operator.pub (the operator's public key)")?;
     let app = Fleet::new(state, config, key)?;
     let listener = tokio::net::TcpListener::bind(listen).await?;
     tracing::info!("fleet server on http://{listen}");
-    axum::serve(listener, router(app).into_make_service_with_connect_info::<SocketAddr>())
-        .await
-        .map_err(Into::into)
+    axum::serve(
+        listener,
+        router(app).into_make_service_with_connect_info::<SocketAddr>(),
+    )
+    .await
+    .map_err(Into::into)
 }
 
 /// Reads a path as a signed policy file and checks it.
 pub fn load_policy_file(path: &Path, key: &VerifyingKey) -> Result<aegis_crypto::PolicyBody> {
-    let text = std::fs::read_to_string(path).with_context(|| format!("cannot read {}", path.display()))?;
+    let text =
+        std::fs::read_to_string(path).with_context(|| format!("cannot read {}", path.display()))?;
     let policy: SignedPolicy = serde_json::from_str(&text).context("not a signed policy")?;
     policy.verify(key).map_err(|e| anyhow::anyhow!("{e}"))
 }
@@ -392,7 +463,10 @@ role = "viewer"
         from: &str,
         body: String,
     ) -> (StatusCode, String) {
-        let mut b = axum::http::Request::builder().method(method).uri(path).header("content-type", "application/json");
+        let mut b = axum::http::Request::builder()
+            .method(method)
+            .uri(path)
+            .header("content-type", "application/json");
         if let Some(t) = auth {
             b = b.header("authorization", format!("Bearer {t}"));
         }
@@ -400,10 +474,14 @@ role = "viewer"
             b = b.header(k, v);
         }
         let mut request = b.body(Body::from(body)).unwrap();
-        request.extensions_mut().insert(ConnectInfo(from.parse::<SocketAddr>().unwrap()));
+        request
+            .extensions_mut()
+            .insert(ConnectInfo(from.parse::<SocketAddr>().unwrap()));
         let response = router(app.clone()).oneshot(request).await.unwrap();
         let status = response.status();
-        let bytes = axum::body::to_bytes(response.into_body(), 1 << 20).await.unwrap();
+        let bytes = axum::body::to_bytes(response.into_body(), 1 << 20)
+            .await
+            .unwrap();
         (status, String::from_utf8_lossy(&bytes).into_owned())
     }
 
@@ -419,19 +497,115 @@ role = "viewer"
         let (app, _, _dir) = fleet();
         let agent = Some("agent-secret-agent-secret");
         let viewer = Some("viewer-secret-viewer-secret");
-        assert_eq!(call(&app, "GET", "/fleet/machines", None, None, REMOTE, String::new()).await.0, StatusCode::UNAUTHORIZED);
-        assert_eq!(call(&app, "GET", "/fleet/machines", Some("wrong-token-wrong-token"), None, REMOTE, String::new()).await.0, StatusCode::UNAUTHORIZED);
+        assert_eq!(
+            call(
+                &app,
+                "GET",
+                "/fleet/machines",
+                None,
+                None,
+                REMOTE,
+                String::new()
+            )
+            .await
+            .0,
+            StatusCode::UNAUTHORIZED
+        );
+        assert_eq!(
+            call(
+                &app,
+                "GET",
+                "/fleet/machines",
+                Some("wrong-token-wrong-token"),
+                None,
+                REMOTE,
+                String::new()
+            )
+            .await
+            .0,
+            StatusCode::UNAUTHORIZED
+        );
         let hb = r#"{"version":"0.4.0","policy_version":0}"#.to_string();
-        assert_eq!(call(&app, "POST", "/fleet/heartbeat", agent, None, REMOTE, hb.clone()).await.0, StatusCode::NO_CONTENT);
-        assert_eq!(call(&app, "POST", "/fleet/notice", agent, None, REMOTE, notice_json()).await.0, StatusCode::NO_CONTENT);
+        assert_eq!(
+            call(
+                &app,
+                "POST",
+                "/fleet/heartbeat",
+                agent,
+                None,
+                REMOTE,
+                hb.clone()
+            )
+            .await
+            .0,
+            StatusCode::NO_CONTENT
+        );
+        assert_eq!(
+            call(
+                &app,
+                "POST",
+                "/fleet/notice",
+                agent,
+                None,
+                REMOTE,
+                notice_json()
+            )
+            .await
+            .0,
+            StatusCode::NO_CONTENT
+        );
         // A viewer cannot report as a machine, and an agent cannot read.
-        assert_eq!(call(&app, "POST", "/fleet/notice", viewer, None, REMOTE, notice_json()).await.0, StatusCode::FORBIDDEN);
-        assert_eq!(call(&app, "GET", "/fleet/machines", agent, None, REMOTE, String::new()).await.0, StatusCode::FORBIDDEN);
-        let (s, list) = call(&app, "GET", "/fleet/machines", viewer, None, REMOTE, String::new()).await;
+        assert_eq!(
+            call(
+                &app,
+                "POST",
+                "/fleet/notice",
+                viewer,
+                None,
+                REMOTE,
+                notice_json()
+            )
+            .await
+            .0,
+            StatusCode::FORBIDDEN
+        );
+        assert_eq!(
+            call(
+                &app,
+                "GET",
+                "/fleet/machines",
+                agent,
+                None,
+                REMOTE,
+                String::new()
+            )
+            .await
+            .0,
+            StatusCode::FORBIDDEN
+        );
+        let (s, list) = call(
+            &app,
+            "GET",
+            "/fleet/machines",
+            viewer,
+            None,
+            REMOTE,
+            String::new(),
+        )
+        .await;
         assert_eq!(s, StatusCode::OK);
         assert!(list.contains("web-1") && list.contains("\"notices\":1"));
         // The stored notice is filed under the token's name, not the claimed one.
-        let (_, all) = call(&app, "GET", "/fleet/notices", viewer, None, REMOTE, String::new()).await;
+        let (_, all) = call(
+            &app,
+            "GET",
+            "/fleet/notices",
+            viewer,
+            None,
+            REMOTE,
+            String::new(),
+        )
+        .await;
         assert!(all.contains("\"machine\":\"web-1\""));
     }
 
@@ -439,13 +613,65 @@ role = "viewer"
     async fn sso_header_only_counts_from_the_local_proxy() {
         let (app, _, _dir) = fleet();
         let sso = Some(("X-Forwarded-User", "alice"));
-        assert_eq!(call(&app, "GET", "/fleet/machines", None, sso, LOCAL, String::new()).await.0, StatusCode::OK);
+        assert_eq!(
+            call(
+                &app,
+                "GET",
+                "/fleet/machines",
+                None,
+                sso,
+                LOCAL,
+                String::new()
+            )
+            .await
+            .0,
+            StatusCode::OK
+        );
         // The same header from another machine is just someone typing a header.
-        assert_eq!(call(&app, "GET", "/fleet/machines", None, sso, REMOTE, String::new()).await.0, StatusCode::UNAUTHORIZED);
+        assert_eq!(
+            call(
+                &app,
+                "GET",
+                "/fleet/machines",
+                None,
+                sso,
+                REMOTE,
+                String::new()
+            )
+            .await
+            .0,
+            StatusCode::UNAUTHORIZED
+        );
         // An unknown user is refused.
-        assert_eq!(call(&app, "GET", "/fleet/machines", None, Some(("X-Forwarded-User", "mallory")), LOCAL, String::new()).await.0, StatusCode::UNAUTHORIZED);
+        assert_eq!(
+            call(
+                &app,
+                "GET",
+                "/fleet/machines",
+                None,
+                Some(("X-Forwarded-User", "mallory")),
+                LOCAL,
+                String::new()
+            )
+            .await
+            .0,
+            StatusCode::UNAUTHORIZED
+        );
         // alice is a viewer; she cannot publish.
-        assert_eq!(call(&app, "PUT", "/fleet/policy", None, sso, LOCAL, "{}".into()).await.0, StatusCode::FORBIDDEN);
+        assert_eq!(
+            call(
+                &app,
+                "PUT",
+                "/fleet/policy",
+                None,
+                sso,
+                LOCAL,
+                r#"{"payload":"","signature":""}"#.into()
+            )
+            .await
+            .0,
+            StatusCode::FORBIDDEN
+        );
     }
 
     #[tokio::test]
@@ -453,27 +679,80 @@ role = "viewer"
         let (app, keys, _dir) = fleet();
         let admin = Some("admin-secret-admin-secret-1");
         let agent = Some("agent-secret-agent-secret");
-        let sign = |k: &OperatorKeys, v, toml: &str| serde_json::to_string(&SignedPolicy::sign(&k.signing, v, 1, toml)).unwrap();
-        assert_eq!(call(&app, "GET", "/fleet/policy", agent, None, REMOTE, String::new()).await.0, StatusCode::NOT_FOUND);
+        let sign = |k: &OperatorKeys, v, toml: &str| {
+            serde_json::to_string(&SignedPolicy::sign(&k.signing, v, 1, toml)).unwrap()
+        };
+        assert_eq!(
+            call(
+                &app,
+                "GET",
+                "/fleet/policy",
+                agent,
+                None,
+                REMOTE,
+                String::new()
+            )
+            .await
+            .0,
+            StatusCode::NOT_FOUND
+        );
         // The server's own admin cannot invent policy without the operator key.
         let forged = sign(&OperatorKeys::generate(), 1, "streak_threshold = 1\n");
-        assert_eq!(call(&app, "PUT", "/fleet/policy", admin, None, REMOTE, forged).await.0, StatusCode::BAD_REQUEST);
+        assert_eq!(
+            call(&app, "PUT", "/fleet/policy", admin, None, REMOTE, forged)
+                .await
+                .0,
+            StatusCode::BAD_REQUEST
+        );
         // Rules that do not validate are refused even if signed.
         let bad = sign(&keys, 1, "streak_threshold = 0\n");
-        assert_eq!(call(&app, "PUT", "/fleet/policy", admin, None, REMOTE, bad).await.0, StatusCode::BAD_REQUEST);
+        assert_eq!(
+            call(&app, "PUT", "/fleet/policy", admin, None, REMOTE, bad)
+                .await
+                .0,
+            StatusCode::BAD_REQUEST
+        );
         let good = sign(&keys, 2, "streak_threshold = 4\n");
-        assert_eq!(call(&app, "PUT", "/fleet/policy", admin, None, REMOTE, good).await.0, StatusCode::OK);
+        assert_eq!(
+            call(&app, "PUT", "/fleet/policy", admin, None, REMOTE, good)
+                .await
+                .0,
+            StatusCode::OK
+        );
         // Not the same version again, and not an older one.
         let old = sign(&keys, 2, "streak_threshold = 5\n");
-        assert_eq!(call(&app, "PUT", "/fleet/policy", admin, None, REMOTE, old).await.0, StatusCode::CONFLICT);
-        let (s, body) = call(&app, "GET", "/fleet/policy", agent, None, REMOTE, String::new()).await;
+        assert_eq!(
+            call(&app, "PUT", "/fleet/policy", admin, None, REMOTE, old)
+                .await
+                .0,
+            StatusCode::CONFLICT
+        );
+        let (s, body) = call(
+            &app,
+            "GET",
+            "/fleet/policy",
+            agent,
+            None,
+            REMOTE,
+            String::new(),
+        )
+        .await;
         assert_eq!(s, StatusCode::OK);
         let fetched: SignedPolicy = serde_json::from_str(&body).unwrap();
-        assert_eq!(fetched.verify(&keys.signing.verifying_key()).unwrap().version, 2);
+        assert_eq!(
+            fetched
+                .verify(&keys.signing.verifying_key())
+                .unwrap()
+                .version,
+            2
+        );
     }
 
     #[test]
     fn short_secrets_are_refused() {
-        assert!(FleetConfig::parse("[[token]]\nname=\"a\"\nrole=\"agent\"\nsecret=\"short\"\n").is_err());
+        assert!(
+            FleetConfig::parse("[[token]]\nname=\"a\"\nrole=\"agent\"\nsecret=\"short\"\n")
+                .is_err()
+        );
     }
 }

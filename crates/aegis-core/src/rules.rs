@@ -142,6 +142,10 @@ pub struct Notify {
     /// Lowest tier that is sent: 1 alert, 2 network block, 3 suspend.
     /// Releases and approvals are always sent.
     pub min_tier: u8,
+    /// A fleet server (`https://fleet.example`) to report to and fetch signed
+    /// policy from, with the token the server gave this machine.
+    pub fleet_url: Option<String>,
+    pub fleet_token: Option<String>,
 }
 
 impl Default for Notify {
@@ -155,13 +159,18 @@ impl Default for Notify {
             email_from: "aegis@localhost".into(),
             email_to: Vec::new(),
             min_tier: 1,
+            fleet_url: None,
+            fleet_token: None,
         }
     }
 }
 
 impl Notify {
     pub fn is_empty(&self) -> bool {
-        self.webhooks.is_empty() && self.syslog.is_none() && self.smtp.is_none()
+        self.webhooks.is_empty()
+            && self.syslog.is_none()
+            && self.smtp.is_none()
+            && self.fleet_url.is_none()
     }
 
     fn validate(&self) -> Result<(), RulesError> {
@@ -186,6 +195,16 @@ impl Notify {
         }
         if !(1..=3).contains(&self.min_tier) {
             return Err(RulesError::Invalid("notify min_tier must be 1, 2 or 3"));
+        }
+        if self.fleet_url.is_some() != self.fleet_token.is_some()
+            || self
+                .fleet_url
+                .as_ref()
+                .is_some_and(|u| !(u.starts_with("http://") || u.starts_with("https://")))
+        {
+            return Err(RulesError::Invalid(
+                "notify fleet_url (http:// or https://) and fleet_token go together",
+            ));
         }
         if self.smtp.is_some() && self.email_to.is_empty() {
             return Err(RulesError::Invalid(

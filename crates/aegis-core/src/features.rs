@@ -438,6 +438,7 @@ mod tests {
             timestamp_ms: at,
             binary: "x".into(),
             identity: ProcessIdentity::default(),
+            parent_binary: None,
             kind,
         }
     }

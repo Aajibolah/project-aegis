@@ -107,6 +107,9 @@ pub struct SecurityEvent {
     pub binary: PathBuf,
     #[serde(default)]
     pub identity: ProcessIdentity,
+    /// The program that started this one, when the sensor could read it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub parent_binary: Option<PathBuf>,
     pub kind: EventKind,
 }
 

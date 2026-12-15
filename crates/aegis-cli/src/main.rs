@@ -46,6 +46,14 @@ struct Server {
 }
 
 #[derive(Subcommand)]
+enum DecoyAction {
+    /// List the bait files and whether each is still in place.
+    List,
+    /// Delete the bait files this daemon planted (only ones still unchanged).
+    Remove,
+}
+
+#[derive(Subcommand)]
 enum VaultAction {
     /// List programs that have copies, and how many files each saved.
     List,
@@ -118,8 +126,17 @@ enum Command {
         /// Adds a short wait to every file open under --watch folders.
         #[arg(long)]
         guard: bool,
+        /// Plant bait files in the --watch folders. Nothing legitimate touches
+        /// them, so a program that does is suspended at once.
+        #[arg(long)]
+        decoys: bool,
         #[arg(long, default_value = DEFAULT_LISTEN)]
         listen: SocketAddr,
+    },
+    /// The bait files planted by --decoys.
+    Decoys {
+        #[command(subcommand)]
+        action: DecoyAction,
     },
     /// Safe copies taken by the inline guard, for undoing damage.
     Vault {
@@ -250,6 +267,31 @@ fn read_token(path: &Path) -> Result<UnlockToken> {
     let text =
         fs::read_to_string(path).with_context(|| format!("cannot read {}", path.display()))?;
     serde_json::from_str(&text).context("not an Aegis unlock token")
+}
+
+fn decoys(state: &StateDir, action: DecoyAction) -> Result<()> {
+    use aegis_daemon::decoys::Decoys;
+    let saved: Vec<(PathBuf, String)> = state.load_json("decoys.json")?.unwrap_or_default();
+    let d = Decoys::restore(saved);
+    match action {
+        DecoyAction::List => {
+            if d.is_empty() {
+                println!("No decoys are planted.");
+            }
+            for p in d.paths() {
+                println!(
+                    "{}  {}",
+                    if p.exists() { "present" } else { "missing" },
+                    p.display()
+                );
+            }
+        }
+        DecoyAction::Remove => {
+            println!("Removed {} decoy file(s).", d.remove());
+            state.save_json("decoys.json", &Vec::<(PathBuf, String)>::new())?;
+        }
+    }
+    Ok(())
 }
 
 fn vault(state: &StateDir, action: VaultAction) -> Result<()> {
@@ -390,6 +432,7 @@ async fn main() -> Result<()> {
             rules,
             tier1_block_network,
             guard,
+            decoys,
             listen,
         } => {
             // A demo needs no setup: it keeps throwaway state in the temp directory.
@@ -419,7 +462,11 @@ async fn main() -> Result<()> {
             let mode = if enforce { Mode::Enforce } else { Mode::DryRun };
             run(Options {
                 state,
-                rules: load_rules(rules.as_deref())?,
+                rules: {
+                    let mut r = load_rules(rules.as_deref())?;
+                    r.decoys |= decoys;
+                    r
+                },
                 mode,
                 tier1_blocks_network: tier1_block_network,
                 simulate,
@@ -430,6 +477,7 @@ async fn main() -> Result<()> {
             .await?;
         }
         Command::Vault { action } => vault(&state, action)?,
+        Command::Decoys { action } => decoys(&state, action)?,
         Command::Status(server) => {
             println!(
                 "{}",

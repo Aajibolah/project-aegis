@@ -1,5 +1,13 @@
 # Changelog
 
+## 2026-12-15 WCAST: warning signs (unreleased)
+
+- **Decoy files** (`--decoys`, `aegisd decoys list|remove`). Believable bait files are planted in the watched folders; a program that changes one is suspended at once, even while the baseline is still being learned. Real files are never overwritten.
+- **Process lineage.** The parent program is recorded with each process; a browser, office program or PDF reader that starts a shell, interpreter or downloader raises an alert floor.
+- **Backup tampering.** Deleting or rewriting files in backup folders raises an alert; five in a minute reach suspend level.
+- **Persistence.** New cron jobs, systemd units, shell start-up files, SSH keys and similar, written by a program not in `persistence_trusted`, raise an alert. Those places are now watched automatically.
+- Signs are written in the incident log and in the API record (`signals`). New simulator scenarios and dashboard buttons for each; new rules `decoys`, `decoy_folders`, `backup_paths`, `lineage*`, `persistence_*`; new docs page "Warning signs".
+
 ## 2026-12-15 WCAST: version 0.3.0 and the documentation site
 
 - Version 0.3.0: the inline guard, the vault and signed saved state (see the entry below), released.

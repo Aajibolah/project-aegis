@@ -1,13 +1,13 @@
 //! Turns events into scores, streaks, policies and incidents.
 
 use std::{
-    collections::{BTreeMap, HashMap, HashSet, VecDeque},
+    collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque},
     path::PathBuf,
     sync::Arc,
 };
 
 use aegis_core::{
-    Model, ProcessIdentity, ProcessKey, ProcessWindow, Rules, SecurityEvent, ThreatTier,
+    signals, Model, ProcessIdentity, ProcessKey, ProcessWindow, Rules, SecurityEvent, ThreatTier,
 };
 use aegis_crypto::{TokenError, UnlockToken, UsedNonces, VerifyingKey};
 use aegis_ml::{Detector, Scores};
@@ -19,7 +19,10 @@ use dashmap::DashMap;
 use rand::{rngs::OsRng, RngCore};
 use serde::{Deserialize, Serialize};
 
-use crate::exempt::{ApproveError, Exemptions};
+use crate::{
+    decoys::Decoys,
+    exempt::{ApproveError, Exemptions},
+};
 
 const EVENT_LOG: usize = 500;
 const IDLE_EVICT_MS: u64 = 10 * 60 * 1000;
@@ -101,6 +104,8 @@ pub struct Record {
     pub risky: bool,
     pub streak: u32,
     pub tier: ThreatTier,
+    /// Warning signs seen so far from this process, such as `decoy_touched`.
+    pub signals: Vec<&'static str>,
     /// The process already had a policy when the event arrived.
     pub fast_path: bool,
     pub incident: Option<String>,
@@ -120,6 +125,13 @@ pub struct ProcessView {
 struct Tracked {
     window: ProcessWindow,
     view: ProcessView,
+    /// Started by a program that has no business starting it.
+    lineage: bool,
+    /// A score floor that lasts until the given time, from a recent warning sign.
+    timed_floor: f64,
+    timed_until: u64,
+    backup_hits: VecDeque<u64>,
+    signals: BTreeSet<&'static str>,
 }
 
 #[derive(Debug, Clone, Copy, Serialize)]
@@ -188,6 +200,8 @@ pub struct Engine {
     pub nonces: UsedNonces,
     records: VecDeque<Record>,
     exemptions: Exemptions,
+    /// Bait files; touching one suspends the program at once.
+    decoys: Option<Decoys>,
     /// Programs approved from the dashboard, kept across restarts.
     approvals: Vec<Approval>,
     /// Told which processes the inline guard should act on. Only in enforce mode.
@@ -236,6 +250,7 @@ impl Engine {
             nonces: UsedNonces::default(),
             records: VecDeque::new(),
             exemptions,
+            decoys: None,
             approvals: Vec::new(),
             guard: None,
             prepared: HashSet::new(),
@@ -287,6 +302,15 @@ impl Engine {
         if let Some(g) = &self.guard {
             g.clear(key);
         }
+    }
+
+    /// Connects the decoy files. Touching one suspends the program at once.
+    pub fn set_decoys(&mut self, decoys: Decoys) {
+        self.decoys = Some(decoys);
+    }
+
+    pub fn decoys(&self) -> Option<&Decoys> {
+        self.decoys.as_ref()
     }
 
     pub fn rules(&self) -> &Rules {
@@ -358,10 +382,69 @@ impl Engine {
                 events: 0,
                 last_seen_ms: 0,
             },
+            lineage: event
+                .parent_binary
+                .as_ref()
+                .is_some_and(|p| signals::lineage_suspect(&self.config.rules, p, &event.binary)),
+            timed_floor: 0.0,
+            timed_until: 0,
+            backup_hits: VecDeque::new(),
+            signals: BTreeSet::new(),
         });
         let vector = tracked.window.observe(event, &self.config.rules);
-        let scores = self.detector.evaluate(&vector, &self.config.rules);
+        let mut scores = self.detector.evaluate(&vector, &self.config.rules);
         let rules = &self.config.rules;
+
+        // Warning signs that do not depend on the learned baseline, so they
+        // work during warm-up too.
+        let now = event.timestamp_ms;
+        let decoy = self.decoys.as_ref().is_some_and(|d| {
+            signals::changed_paths(&event.kind)
+                .iter()
+                .any(|p| d.is_decoy(p))
+        });
+        let signs = signals::path_signs(rules, &event.kind, &event.binary);
+        let soft = rules.tier1_at + 0.05;
+        if tracked.lineage {
+            tracked.signals.insert(signals::LINEAGE);
+        }
+        if signs.persistence {
+            tracked.signals.insert(signals::PERSISTENCE);
+            tracked.timed_floor = tracked.timed_floor.max(soft);
+            tracked.timed_until = tracked.timed_until.max(now + 60_000);
+        }
+        if signs.backup {
+            tracked.signals.insert(signals::BACKUP);
+            tracked.backup_hits.push_back(now);
+            while tracked
+                .backup_hits
+                .front()
+                .is_some_and(|t| now.saturating_sub(*t) > 60_000)
+            {
+                tracked.backup_hits.pop_front();
+            }
+            // A few is alarming; a sweep is an attack.
+            let level = if tracked.backup_hits.len() >= 5 {
+                rules.tier3_at
+            } else {
+                soft
+            };
+            tracked.timed_floor = tracked.timed_floor.max(level);
+            tracked.timed_until = tracked.timed_until.max(now + 60_000);
+        }
+        if now >= tracked.timed_until {
+            tracked.timed_floor = 0.0;
+        }
+        let floor = if tracked.lineage { soft } else { 0.0 }.max(tracked.timed_floor);
+        if decoy {
+            tracked.signals.insert(signals::DECOY);
+            scores.composite = 1.0;
+            scores.warming_up = false;
+        } else if floor > 0.0 {
+            scores.composite = scores.composite.max(floor);
+            scores.warming_up = false;
+        }
+        let scores = scores;
         if !scores.warming_up {
             if scores.composite < rules.benign_below {
                 tracked.view.streak = 0;
@@ -370,6 +453,11 @@ impl Engine {
             }
             // Between the two the streak holds.
         }
+        if decoy {
+            // Nothing legitimate touches bait, so there is no streak to wait for.
+            tracked.view.streak = tracked.view.streak.max(rules.streak_threshold);
+        }
+        let seen: Vec<&'static str> = tracked.signals.iter().copied().collect();
         tracked.view.score = scores.composite;
         tracked.view.events += 1;
         tracked.view.last_seen_ms = event.timestamp_ms;
@@ -398,7 +486,7 @@ impl Engine {
         let wanted = rules.tier_for(scores.composite);
         if streak >= rules.streak_threshold && wanted > tier && !self.released.contains(&key) {
             tier = wanted;
-            self.escalate(event, tier, scores.composite);
+            self.escalate(event, tier, scores.composite, &seen);
         }
         if let Some(t) = self.processes.get_mut(&key) {
             t.view.tier = tier;
@@ -414,6 +502,7 @@ impl Engine {
             risky: vector.risky,
             streak,
             tier,
+            signals: seen,
             fast_path: current.is_some(),
             incident: self.open_incident(key).map(|i| i.id.clone()),
         };
@@ -430,7 +519,7 @@ impl Engine {
             .find(|i| i.kind == IncidentKind::Process && i.process == key && i.is_open())
     }
 
-    fn escalate(&mut self, event: &SecurityEvent, tier: ThreatTier, score: f64) {
+    fn escalate(&mut self, event: &SecurityEvent, tier: ThreatTier, score: f64, seen: &[&str]) {
         let key = event.process;
         self.policies.insert(key, tier);
         self.guard_set(key, guard_mode(tier));
@@ -449,6 +538,11 @@ impl Engine {
                 Ok(done) => (IncidentStatus::Contained, done),
                 Err(e) => (IncidentStatus::Failed, format!("{a:?} failed: {e}")),
             },
+        };
+        let note = if seen.is_empty() {
+            note
+        } else {
+            format!("{note}; warning signs: {}", seen.join(", "))
         };
         tracing::warn!(pid = key.pid, binary = %event.binary.display(), ?tier, score, "{note}");
         let now = crate::unix_secs();
@@ -1026,6 +1120,69 @@ pub(crate) mod tests {
         let (mut second, _) = trained(Mode::Enforce, Arc::default(), &keys, 9);
         second.restore(first.incidents(), first.nonces.clone());
         assert!(second.handle(events.last().unwrap()).unwrap().fast_path);
+    }
+
+    #[test]
+    fn touching_a_decoy_suspends_at_once() {
+        let keys = OperatorKeys::generate();
+        let spy = Arc::new(Spy::default());
+        let (mut engine, now) = trained(Mode::Enforce, spy.clone(), &keys, 2);
+        engine.set_decoys(Decoys::from_paths(
+            aegis_platform::simulate::SIMULATED_DECOYS,
+        ));
+        let hits = play(&mut engine, Scenario::Decoy, now + 1000);
+        let last = hits.last().expect("the decoy write raised nothing");
+        assert_eq!(last.tier, ThreatTier::Suspend);
+        assert!(last.signals.contains(&"decoy_touched"));
+    }
+
+    #[test]
+    fn decoys_work_before_the_baseline_is_learned() {
+        let keys = OperatorKeys::generate();
+        let config = EngineConfig {
+            rules: Rules::default(),
+            mode: Mode::Enforce,
+            tier1_blocks_network: false,
+            machine_id: "host".into(),
+            operator_key: keys.signing.verifying_key(),
+            verify_exemptions: false,
+        };
+        let mut engine = Engine::new(config, Detector::new(1), Arc::new(Spy::default()));
+        engine.set_decoys(Decoys::from_paths(
+            aegis_platform::simulate::SIMULATED_DECOYS,
+        ));
+        let hits = play(&mut engine, Scenario::Decoy, 1000);
+        assert_eq!(hits.last().map(|r| r.tier), Some(ThreatTier::Suspend));
+    }
+
+    #[test]
+    fn a_decoy_does_not_fire_without_decoys() {
+        let keys = OperatorKeys::generate();
+        let (mut engine, now) = trained(Mode::Enforce, Arc::default(), &keys, 2);
+        let hits = play(&mut engine, Scenario::Decoy, now + 1000);
+        assert!(hits.iter().all(|r| r.tier < ThreatTier::Suspend));
+    }
+
+    #[test]
+    fn warning_signs_raise_the_floor() {
+        for (kind, name) in [
+            (Scenario::Lineage, "odd_parent"),
+            (Scenario::BackupWipe, "backup_tampering"),
+            (Scenario::Persistence, "persistence"),
+        ] {
+            let keys = OperatorKeys::generate();
+            let (mut engine, now) = trained(Mode::Enforce, Arc::default(), &keys, 4);
+            let hits = play(&mut engine, kind, now + 1000);
+            let last = hits
+                .last()
+                .unwrap_or_else(|| panic!("{kind:?} raised nothing"));
+            assert!(last.tier >= ThreatTier::Alert, "{kind:?}: {last:?}");
+            assert!(
+                !last.signals.is_empty(),
+                "{kind:?} left no signal: {last:?}"
+            );
+            let _ = name;
+        }
     }
 
     #[test]

@@ -51,3 +51,16 @@ path = "/usr/bin/dbus-broker"
 
 [[exempt]]
 path = "/usr/local/bin/aegisd"
+
+# Warning signs that do not need the baseline (see the "Warning signs" docs page).
+# Plant bait files in the watched folders; a program that touches one is
+# suspended at once. Also switched on by `aegisd daemon --decoys`.
+# decoys = true
+# decoy_folders = ["/srv/shares/finance"]
+# Folders that hold backups; deleting from them raises an alert.
+# backup_paths = ["/mnt/backups"]
+# A browser that starts a shell, and similar.
+# lineage = true
+# New cron jobs, services and SSH keys written by an untrusted program.
+# persistence_watch = true
+# persistence_trusted = ["/usr/bin/dpkg"]

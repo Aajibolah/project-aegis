@@ -31,14 +31,14 @@ export function tokenFromHash(hash: string): string | null {
 }
 
 /** Accepts the JSON printed by `aegisd sign-unlock`. */
-export function parseUnlockToken(text: string, incidentId: string): { payload: string; signature: string } {
+export function parseUnlockToken(text: string, incidentId: string, tool = "sign-unlock"): { payload: string; signature: string } {
   let token: { payload?: unknown; signature?: unknown }
   let payload: { incident_id?: unknown }
   try {
     token = JSON.parse(text)
     payload = JSON.parse(token.payload as string)
   } catch {
-    throw new Error("That is not an Aegis unlock token. Paste the whole line printed by sign-unlock.")
+    throw new Error(`That is not an Aegis token. Paste the whole line printed by ${tool}.`)
   }
   if (typeof token.signature !== "string") throw new Error("The token has no signature.")
   if (payload.incident_id !== incidentId) throw new Error(`This token is for ${String(payload.incident_id)}, not ${incidentId}.`)
@@ -47,4 +47,8 @@ export function parseUnlockToken(text: string, incidentId: string): { payload: s
 
 export function signCommand(incidentId: string, machineId: string) {
   return `aegisd sign-unlock --key operator.key --incident-id ${incidentId} --machine-id ${machineId}`
+}
+
+export function signExemptCommand(incidentId: string, machineId: string) {
+  return `aegisd sign-exempt --key operator.key --incident-id ${incidentId} --machine-id ${machineId}`
 }

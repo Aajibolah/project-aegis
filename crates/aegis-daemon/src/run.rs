@@ -24,12 +24,13 @@ use rand::{rngs::StdRng, Rng, SeedableRng};
 
 use crate::{
     api::{router, Shared},
-    engine::{Engine, EngineConfig, Incident, Mode},
+    engine::{Approval, Engine, EngineConfig, Incident, Mode},
     state::StateDir,
 };
 
 const INCIDENTS: &str = "incidents.json";
 const NONCES: &str = "nonces.json";
+const APPROVALS: &str = "approvals.json";
 const BASELINE: &str = "baseline.json";
 const QUEUE: usize = 8192;
 /// Version of the saved baseline. Version 0.2.0 changed the beacon and
@@ -118,13 +119,19 @@ fn persist(shared: &Shared, state: &StateDir, simulate: bool, baseline: bool) {
     // Serialize under the lock, write outside it.
     let (changed, detector) = {
         let mut engine = shared.engine();
-        let changed =
-            std::mem::take(&mut engine.dirty).then(|| (engine.incidents(), engine.nonces.clone()));
+        let changed = std::mem::take(&mut engine.dirty).then(|| {
+            (
+                engine.incidents(),
+                engine.nonces.clone(),
+                engine.approvals().to_vec(),
+            )
+        });
         (changed, baseline.then(|| engine.detector.clone()))
     };
-    if let Some((incidents, nonces)) = changed {
+    if let Some((incidents, nonces, approvals)) = changed {
         let result = state
             .save_json(NONCES, &nonces)
+            .and_then(|()| state.save_json(APPROVALS, &approvals))
             .and_then(|()| state.save_json(INCIDENTS, &incidents));
         if let Err(e) = result {
             tracing::error!("cannot save incidents: {e:#}");
@@ -248,6 +255,8 @@ pub async fn run(options: Options) -> Result<()> {
         let incidents: Vec<Incident> = state.load_json(INCIDENTS)?.unwrap_or_default();
         let nonces: UsedNonces = state.load_json(NONCES)?.unwrap_or_default();
         engine.restore(incidents, nonces);
+        let approvals: Vec<Approval> = state.load_json(APPROVALS)?.unwrap_or_default();
+        engine.restore_approvals(approvals);
     }
     if mode == Mode::Enforce {
         // Tracking groups from a previous run that never led to containment.

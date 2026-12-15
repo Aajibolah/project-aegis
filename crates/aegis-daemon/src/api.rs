@@ -27,7 +27,7 @@ use axum::{
 use serde::Deserialize;
 use serde_json::json;
 
-use crate::engine::{Engine, IncidentKind, UnlockError};
+use crate::engine::{ApproveFailure, Engine, IncidentKind, UnlockError};
 
 #[derive(rust_embed::RustEmbed)]
 #[folder = "../../dashboard/dist"]
@@ -201,6 +201,56 @@ async fn unlock(
     }
 }
 
+/// Approves the program behind an incident as safe. Like an unlock, it needs
+/// a token signed with the operator key, because it makes Aegis blind to that
+/// program: the API token alone must not be able to do it.
+async fn approve(
+    State(app): State<App>,
+    Path(id): Path<String>,
+    Json(token): Json<UnlockToken>,
+) -> Response {
+    let named: Option<String> = serde_json::from_str::<aegis_crypto::UnlockRequest>(&token.payload)
+        .ok()
+        .map(|r| r.incident_id);
+    if named.as_deref() != Some(id.as_str()) {
+        return error(
+            StatusCode::BAD_REQUEST,
+            "token was issued for a different incident",
+        );
+    }
+    match app.engine().approve(&token, crate::unix_secs()) {
+        Ok(approval) => Json(approval).into_response(),
+        Err(e @ ApproveFailure::UnknownIncident) => error(StatusCode::NOT_FOUND, e),
+        Err(e @ ApproveFailure::NotAProgram) => error(StatusCode::BAD_REQUEST, e),
+        Err(e @ ApproveFailure::Token(_)) => error(StatusCode::FORBIDDEN, e),
+        Err(e @ ApproveFailure::Program(_)) => error(StatusCode::UNPROCESSABLE_ENTITY, e),
+        Err(e @ ApproveFailure::Release(_)) => error(StatusCode::CONFLICT, e),
+    }
+}
+
+async fn exemptions(State(app): State<App>) -> Response {
+    let engine = app.engine();
+    Json(json!({
+        "configured": engine.rules().exempt,
+        "folders": engine.rules().exempt_folders,
+        "approved": engine.approvals(),
+    }))
+    .into_response()
+}
+
+#[derive(Deserialize)]
+struct Revoke {
+    path: std::path::PathBuf,
+}
+
+async fn revoke(State(app): State<App>, Json(body): Json<Revoke>) -> Response {
+    if app.engine().revoke(&body.path) {
+        Json(json!({ "revoked": body.path })).into_response()
+    } else {
+        error(StatusCode::NOT_FOUND, "no approval for that program")
+    }
+}
+
 async fn simulate(State(app): State<App>, Path(name): Path<String>) -> Response {
     let Some(sender) = app.simulator.clone() else {
         return error(
@@ -263,6 +313,9 @@ pub fn router(app: App) -> Router {
         .route("/processes", get(processes))
         .route("/incidents", get(incidents))
         .route("/incidents/{id}/unlock", post(unlock))
+        .route("/incidents/{id}/approve", post(approve))
+        .route("/exemptions", get(exemptions))
+        .route("/exemptions/revoke", post(revoke))
         .route("/events", get(events))
         .route("/simulate/{scenario}", post(simulate))
         .route("/metrics", get(metrics))
@@ -406,6 +459,73 @@ mod tests {
             .0,
             StatusCode::CONFLICT
         );
+    }
+
+    #[tokio::test]
+    async fn approving_a_program_over_http() {
+        let (app, keys) = app();
+        let id = app.engine().incidents()[0].id.clone();
+        let host = "localhost:7878";
+        let path = format!("/api/incidents/{id}/approve");
+        // A release token must not approve anything.
+        let unlock = UnlockToken::issue(&keys.signing, &id, "host", crate::unix_secs(), 60);
+        let wrong = call(
+            &app,
+            "POST",
+            &path,
+            host,
+            Some("secret"),
+            serde_json::to_string(&unlock).unwrap(),
+        )
+        .await;
+        assert_eq!(wrong.0, StatusCode::FORBIDDEN, "{}", wrong.1);
+        assert!(app.engine().approvals().is_empty());
+
+        let token = UnlockToken::issue_exempt(&keys.signing, &id, "host", crate::unix_secs(), 60);
+        let done = call(
+            &app,
+            "POST",
+            &path,
+            host,
+            Some("secret"),
+            serde_json::to_string(&token).unwrap(),
+        )
+        .await;
+        assert_eq!(done.0, StatusCode::OK, "{}", done.1);
+
+        let listed = call(
+            &app,
+            "GET",
+            "/api/exemptions",
+            host,
+            Some("secret"),
+            String::new(),
+        )
+        .await;
+        assert!(listed.1.contains(&id), "{}", listed.1);
+
+        let binary = app.engine().approvals()[0].path.clone();
+        let body = serde_json::json!({ "path": binary }).to_string();
+        let revoked = call(
+            &app,
+            "POST",
+            "/api/exemptions/revoke",
+            host,
+            Some("secret"),
+            body.clone(),
+        )
+        .await;
+        assert_eq!(revoked.0, StatusCode::OK);
+        let again = call(
+            &app,
+            "POST",
+            "/api/exemptions/revoke",
+            host,
+            Some("secret"),
+            body,
+        )
+        .await;
+        assert_eq!(again.0, StatusCode::NOT_FOUND);
     }
 
     #[tokio::test]

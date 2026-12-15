@@ -9,7 +9,7 @@ import { duration, tokenFromHash } from "@/lib/format"
 import { useDaemon } from "@/lib/useDaemon"
 import { cn } from "@/lib/utils"
 import { Events, Processes } from "@/sections/activity"
-import { Incidents } from "@/sections/incidents"
+import { Approved, Incidents } from "@/sections/incidents"
 
 const KEY = "aegis-token"
 
@@ -184,8 +184,13 @@ function Dashboard({ token, onSignOut }: { token: string; onSignOut: (rejected: 
             {status.simulated && <Simulator token={token} />}
 
             <Section title="Incidents">
-              <Incidents incidents={data.incidents} token={token} machineId={status.machine_id} onChanged={refresh} />
+              <Incidents incidents={data.incidents} approved={data.approved} token={token} machineId={status.machine_id} onChanged={refresh} />
             </Section>
+            {data.approved.length > 0 && (
+              <Section title="Approved programs">
+                <Approved approved={data.approved} token={token} onChanged={refresh} />
+              </Section>
+            )}
             <Section title="Processes">
               <Processes processes={data.processes} />
             </Section>

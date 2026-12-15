@@ -119,6 +119,21 @@ enum Command {
         #[arg(long, default_value_t = 600)]
         ttl: u64,
     },
+    /// Create a signed approval that marks the program behind an incident as
+    /// safe, so it is no longer watched (run where the operator key is kept).
+    SignExempt {
+        /// The operator.key file.
+        #[arg(long)]
+        key: PathBuf,
+        #[arg(long)]
+        incident_id: String,
+        /// Machine id of the protected host, shown by `aegisd status`.
+        #[arg(long)]
+        machine_id: String,
+        /// Lifetime in seconds (at most 3600).
+        #[arg(long, default_value_t = 600)]
+        ttl: u64,
+    },
     /// Check a token against this machine without using it.
     VerifyToken {
         #[arg(long)]
@@ -385,6 +400,22 @@ async fn main() -> Result<()> {
             let keys = OperatorKeys::load(&key)?;
             let token =
                 UnlockToken::issue(&keys.signing, &incident_id, &machine_id, unix_secs(), ttl);
+            println!("{}", serde_json::to_string(&token)?);
+        }
+        Command::SignExempt {
+            key,
+            incident_id,
+            machine_id,
+            ttl,
+        } => {
+            let keys = OperatorKeys::load(&key)?;
+            let token = UnlockToken::issue_exempt(
+                &keys.signing,
+                &incident_id,
+                &machine_id,
+                unix_secs(),
+                ttl,
+            );
             println!("{}", serde_json::to_string(&token)?);
         }
         Command::VerifyToken { token } => {

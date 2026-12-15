@@ -9,6 +9,9 @@ use serde::{Deserialize, Serialize};
 /// Longest lifetime a token may claim.
 pub const MAX_LIFETIME_SECS: u64 = 3600;
 const CLOCK_SKEW_SECS: u64 = 120;
+/// A different context, so a token signed to release an incident can never be
+/// replayed as an approval of the program behind it, or the other way round.
+const EXEMPT_CONTEXT: &[u8] = b"aegis-exempt-v1\0";
 const CONTEXT: &[u8] = b"aegis-unlock-v1\0";
 
 #[derive(Debug, thiserror::Error, PartialEq)]
@@ -45,12 +48,34 @@ pub struct UnlockToken {
     pub signature: String,
 }
 
-fn message(payload: &str) -> Vec<u8> {
-    [CONTEXT, payload.as_bytes()].concat()
+fn message(context: &[u8], payload: &str) -> Vec<u8> {
+    [context, payload.as_bytes()].concat()
 }
 
 impl UnlockToken {
     pub fn issue(
+        key: &SigningKey,
+        incident_id: &str,
+        machine_id: &str,
+        now: u64,
+        lifetime: u64,
+    ) -> Self {
+        Self::sign(CONTEXT, key, incident_id, machine_id, now, lifetime)
+    }
+
+    /// A token that approves the program behind an incident as safe.
+    pub fn issue_exempt(
+        key: &SigningKey,
+        incident_id: &str,
+        machine_id: &str,
+        now: u64,
+        lifetime: u64,
+    ) -> Self {
+        Self::sign(EXEMPT_CONTEXT, key, incident_id, machine_id, now, lifetime)
+    }
+
+    fn sign(
+        context: &[u8],
         key: &SigningKey,
         incident_id: &str,
         machine_id: &str,
@@ -67,7 +92,7 @@ impl UnlockToken {
             nonce: hex::encode(nonce),
         };
         let payload = serde_json::to_string(&request).expect("plain struct serializes");
-        let signature = hex::encode(key.sign(&message(&payload)).to_bytes());
+        let signature = hex::encode(key.sign(&message(context, &payload)).to_bytes());
         Self { payload, signature }
     }
 
@@ -78,10 +103,33 @@ impl UnlockToken {
         machine_id: &str,
         now: u64,
     ) -> Result<UnlockRequest, TokenError> {
+        self.check(CONTEXT, key, machine_id, now)
+    }
+
+    /// Like `verify`, for a token made with `issue_exempt`.
+    pub fn verify_exempt(
+        &self,
+        key: &VerifyingKey,
+        machine_id: &str,
+        now: u64,
+    ) -> Result<UnlockRequest, TokenError> {
+        self.check(EXEMPT_CONTEXT, key, machine_id, now)
+    }
+
+    fn check(
+        &self,
+        context: &[u8],
+        key: &VerifyingKey,
+        machine_id: &str,
+        now: u64,
+    ) -> Result<UnlockRequest, TokenError> {
         let mut bytes = [0u8; 64];
         hex::decode_to_slice(&self.signature, &mut bytes).map_err(|_| TokenError::Malformed)?;
-        key.verify_strict(&message(&self.payload), &Signature::from_bytes(&bytes))
-            .map_err(|_| TokenError::BadSignature)?;
+        key.verify_strict(
+            &message(context, &self.payload),
+            &Signature::from_bytes(&bytes),
+        )
+        .map_err(|_| TokenError::BadSignature)?;
         let r: UnlockRequest =
             serde_json::from_str(&self.payload).map_err(|_| TokenError::Malformed)?;
         if r.machine_id != machine_id {
@@ -158,5 +206,23 @@ mod tests {
         let mut used = UsedNonces::default();
         used.consume(&request, 1100).unwrap();
         assert_eq!(used.consume(&request, 1101), Err(TokenError::Replayed));
+    }
+
+    #[test]
+    fn an_unlock_token_is_not_an_approval_and_the_reverse() {
+        let keys = OperatorKeys::generate();
+        let public = keys.signing.verifying_key();
+        let unlock = UnlockToken::issue(&keys.signing, "inc-1", "host-a", 1000, 300);
+        let approve = UnlockToken::issue_exempt(&keys.signing, "inc-1", "host-a", 1000, 300);
+        assert!(unlock.verify(&public, "host-a", 1100).is_ok());
+        assert!(approve.verify_exempt(&public, "host-a", 1100).is_ok());
+        assert_eq!(
+            unlock.verify_exempt(&public, "host-a", 1100),
+            Err(TokenError::BadSignature)
+        );
+        assert_eq!(
+            approve.verify(&public, "host-a", 1100),
+            Err(TokenError::BadSignature)
+        );
     }
 }

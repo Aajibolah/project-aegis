@@ -28,3 +28,22 @@ Ordered by what stands between the preview and something you can rely on. Backgr
 ## Later
 
 Windows (needs a signed minifilter driver), then macOS (needs Apple's Endpoint Security entitlement). The fleet backend and hosted console follow the [enterprise roadmap](planning/enterprise-roadmap-and-whitepaper.md).
+
+## Ideas under consideration
+
+Roughly in order of value for effort. None of these is built.
+
+1. **Decoy files.** Plant harmless files in watched folders; any program that touches or encrypts one is flagged at once. Almost no false alarms, and it catches ransomware on its first file.
+2. **Process lineage.** A document reader or browser starting a shell is suspicious in itself.
+3. **Backup and snapshot tampering.** Deleting shadow copies, LVM or filesystem snapshots, or backup catalogues is a classic ransomware step.
+4. **Snapshots before containment.** Take a btrfs, ZFS or LVM snapshot when a program is first flagged, with a one-click restore.
+5. **Supervised decision trees as a second opinion**, trained on recordings of real attacks and real software, whose splits can be explained.
+6. **Alert delivery.** Email, chat, webhook, syslog and a SIEM format, so a person finds out at once.
+7. **Hardware keys for the operator.** Sign unlocks and approvals with a security key or phone passkey instead of a key file.
+8. **Network side.** DNS patterns (tunnelling, generated names), egress allow lists, and connection fingerprints.
+9. **Persistence and lateral movement.** New scheduled jobs, services and accounts created by a flagged program, and SSH brute forcing.
+10. **Tamper-evident audit log**, hash-chained and signed, and signed rule updates.
+11. **Fleet console.** Many machines, one view, signed policy pushed out, roles and single sign-on.
+12. **Windows and macOS agents.**
+13. **A public evaluation harness.** Attack simulators and published detection and false-alarm rates, so claims can be checked.
+14. **Distribution.** Package repositories, signed releases with provenance, a software bill of materials, a third-party audit.

@@ -84,14 +84,14 @@ The dashboard accepts the same token. Containment stays in place if the daemon s
 ## Known limits
 
 - Linux only for live monitoring and enforcement. Windows and macOS run simulate and replay.
-- Nothing is blocked inside the system call; containment follows detection by a short delay. The eBPF plan is in [docs/EBPF.md](docs/EBPF.md).
+- By default nothing is blocked inside the system call; containment follows detection by a short delay. The optional inline guard (`--guard`) refuses a suspended program's file opens and copies files for a flagged one, but only in watched folders and at a cost per open. The eBPF plan is in [docs/EBPF.md](docs/EBPF.md).
 - Without cgroup v2, suspension falls back to SIGSTOP, which another process can undo.
-- The saved baseline is not signed yet.
+- The saved baseline and approvals are signed with a key that is a plain root-only file unless you seal it to a TPM, which has not been tried on real TPM hardware.
 - Renames and deletes need kernel 5.17 or later and a filesystem with file handles; the daemon warns at startup if it cannot see them.
 - Processes that exit immediately are missed.
 - Connections shorter than the 250 ms sampling interval can be missed.
 - Connection blocking does not cut existing connections.
-- Tier 1 copy-on-write quarantine and TPM or Secure Enclave key storage are not built.
+- The vault copies a file when a flagged program first opens it; files changed before that are not covered, and true copy-on-write snapshots are not built. The operator and recovery keys are still ordinary files, with no TPM or Secure Enclave storage.
 - An attacker with root can disable the daemon.
 
 ## Hosting

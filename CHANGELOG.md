@@ -1,5 +1,11 @@
 # Changelog
 
+## 2026-12-15 WCAST: version 0.3.0 and the documentation site
+
+- Version 0.3.0: the inline guard, the vault and signed saved state (see the entry below), released.
+- Added a documentation section to the website: getting started, how it works, algorithms and decision rules, dashboard, containment, false alarms, configuration, commands, keys and security, HTTP API, troubleshooting and roadmap. It is written as markdown in `web/src/docs` and shows the current version number automatically.
+- Added a list of ideas under consideration to `docs/ROADMAP.md`, and brought the README's known limits up to date.
+
 ## 2026-12-15 WCAST: inline guard, vault and signed state
 
 - **Inline guard** (`aegisd daemon --enforce --guard --watch DIR`, Linux, root). A second fanotify group with permission events is asked before each file open under the watched folders. A process Aegis has flagged is copied from at its first anomalous event and refused once suspended, so the write is stopped rather than reacted to. Programs that are not flagged are answered at once; the daemon's own opens are always allowed; a copy that takes over two seconds is abandoned and the open let through; and if the daemon dies the kernel allows what is waiting. It costs a short wait on every open in the watched folders, so it is opt-in. It is not eBPF; `docs/EBPF.md` still describes that as future work.

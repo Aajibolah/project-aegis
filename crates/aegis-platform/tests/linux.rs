@@ -390,7 +390,7 @@ fn the_inline_guard_copies_then_refuses() {
         .join(owner(&target))
         .join(&entries[0].stored);
     assert_eq!(std::fs::read(stored).unwrap(), b"original contents");
-    assert_eq!(std::fs::read(&file).unwrap(), b"GARBAGE!rents");
+    assert_eq!(std::fs::read(&file).unwrap(), b"GARBAGE! contents");
 
     // Suspended: the open itself is refused, so the file is not touched.
     std::fs::write(&file, b"restored by hand").unwrap();

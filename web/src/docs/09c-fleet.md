@@ -1,0 +1,58 @@
+# Many machines: the fleet server
+
+For more than one machine, run a fleet server. Machines (agents) send their alerts to it and fetch **signed policy** from it. You look at everything in one place.
+
+## The important safety property
+
+The server holds **no signing key**. Policy is signed by the operator on their own computer, and every agent checks the signature itself before applying it. A stolen or hacked fleet server can hide alerts, but it cannot change what your machines do. Each policy has a version that must go up, so an old signed policy cannot be replayed.
+
+## Set it up
+
+On the server:
+
+```
+aegisd --state /var/lib/aegis-fleet fleet init --operator-pub operator.pub --agent web-1 --agent db-1
+aegisd --state /var/lib/aegis-fleet fleet serve        # listens on 127.0.0.1:7900
+```
+
+`fleet init` prints one token per machine, plus a viewer and an admin token. Put TLS in front with a reverse proxy (nginx, Caddy). The server speaks plain HTTP and refuses non-loopback addresses unless you pass `--allow-remote`.
+
+On each machine, in its rules file:
+
+```toml
+[notify]
+fleet_url = "https://fleet.example.com"
+fleet_token = "the token for this machine"
+```
+
+The machine now sends every alert, and checks in once a minute (version and policy in force). Its name is the name on its token, never what it claims.
+
+## Signed policy
+
+```
+aegisd policy-sign --key operator.key --rules fleet-rules.toml --version 3 > policy.json
+aegisd fleet publish --url https://fleet.example.com --token ADMIN_TOKEN --policy policy.json
+```
+
+Agents fetch it within a minute, verify it, check the rules are valid, and apply them. The machine's own `[notify]` section is kept, so a policy can never redirect where a machine reports. The policy in force is saved as `applied-policy.json` and re-checked at every start. Without a fleet server, copy `policy.json` there yourself.
+
+## Roles and sign-in
+
+| Role | Can do |
+|---|---|
+| agent | report alerts and fetch policy (one per machine) |
+| viewer | see machines and alerts |
+| admin | also publish a new signed policy |
+
+People sign in with a bearer token, or through an SSO proxy (oauth2-proxy, Authelia, Cloudflare Access) that sets a header such as `X-Forwarded-User`. Set `sso_header` in `fleet.toml` and list users with roles. The header is trusted **only** for requests that arrive from the same machine, i.e. from the proxy.
+
+```
+aegisd fleet status --url https://fleet.example.com --token VIEWER_TOKEN
+```
+
+## What the fleet server does not have
+
+- **No web page yet.** It has a JSON API and the `fleet status` command. A fleet dashboard is still to be built.
+- **No built-in SSO** (OIDC or SAML). It relies on your proxy.
+- **No remote unlock.** Releasing an incident still needs a signed token on that machine, on purpose.
+- It keeps the last 5000 alerts in memory; the tamper-evident audit log in its state folder is the permanent record.

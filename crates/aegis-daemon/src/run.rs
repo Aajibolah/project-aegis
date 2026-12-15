@@ -58,6 +58,88 @@ fn load_forest(state: &StateDir) -> Option<aegis_ml::forest::Forest> {
     }
 }
 
+const APPLIED_POLICY: &str = "applied-policy.json";
+
+/// Checks a signed policy and applies it if it is newer than the one already
+/// in force. Returns the version now in force.
+fn apply_signed(
+    shared: &Shared,
+    state: &StateDir,
+    policy: &aegis_crypto::SignedPolicy,
+) -> Result<u64> {
+    let key = shared.engine().operator_key();
+    let body = policy.verify(&key).map_err(|e| anyhow::anyhow!("{e}"))?;
+    let current = state
+        .load_json::<aegis_crypto::SignedPolicy>(APPLIED_POLICY)?
+        .and_then(|p| p.verify(&key).ok())
+        .map_or(0, |b| b.version);
+    if body.version <= current {
+        return Ok(current);
+    }
+    let rules = Rules::from_toml(&body.rules_toml)?;
+    shared
+        .engine()
+        .apply_policy(rules)
+        .map_err(|e| anyhow::anyhow!("the policy's rules were refused: {e}"))?;
+    state.save_json(APPLIED_POLICY, policy)?;
+    tracing::info!("applied signed policy version {}", body.version);
+    Ok(body.version)
+}
+
+/// Reports in to the fleet server and picks up newer signed policy. Its own
+/// thread, so a slow server never slows detection.
+fn fleet_sync(
+    shared: Arc<Shared>,
+    state: StateDir,
+    url: String,
+    token: String,
+    stop: Arc<AtomicBool>,
+) {
+    thread::spawn(move || {
+        let url = url.trim_end_matches('/').to_string();
+        let mut waited = 60;
+        while !stop.load(Ordering::Relaxed) {
+            thread::sleep(Duration::from_secs(1));
+            waited += 1;
+            if waited < 60 {
+                continue;
+            }
+            waited = 0;
+            let applied = state
+                .load_json::<aegis_crypto::SignedPolicy>(APPLIED_POLICY)
+                .ok()
+                .flatten()
+                .and_then(|p| p.verify(&shared.engine().operator_key()).ok())
+                .map_or(0, |b| b.version);
+            let auth = format!("Bearer {token}");
+            let beat = ureq::post(&format!("{url}/fleet/heartbeat"))
+                .timeout(Duration::from_secs(10))
+                .set("Authorization", &auth)
+                .send_json(serde_json::json!({ "version": env!("CARGO_PKG_VERSION"), "policy_version": applied }));
+            if let Err(e) = beat {
+                tracing::warn!("cannot reach the fleet server: {e}");
+                continue;
+            }
+            match ureq::get(&format!("{url}/fleet/policy"))
+                .timeout(Duration::from_secs(10))
+                .set("Authorization", &auth)
+                .call()
+            {
+                Ok(r) => match r.into_json::<aegis_crypto::SignedPolicy>() {
+                    Ok(p) => {
+                        if let Err(e) = apply_signed(&shared, &state, &p) {
+                            tracing::error!("fleet policy not applied: {e:#}");
+                        }
+                    }
+                    Err(e) => tracing::error!("fleet policy unreadable: {e}"),
+                },
+                Err(ureq::Error::Status(404, _)) => {}
+                Err(e) => tracing::warn!("cannot fetch fleet policy: {e}"),
+            }
+        }
+    });
+}
+
 const INCIDENTS: &str = "incidents.json";
 const NONCES: &str = "nonces.json";
 const APPROVALS: &str = "approvals.json";
@@ -527,6 +609,30 @@ pub async fn run(options: Options) -> Result<()> {
         tick: AtomicU64::new(crate::unix_ms()),
         state_dir: (!simulate).then(|| state.0.clone()),
     });
+    if !simulate {
+        // A policy that was applied before a restart is checked and applied again.
+        if let Ok(Some(p)) = state.load_json::<aegis_crypto::SignedPolicy>(APPLIED_POLICY) {
+            let key = shared.engine().operator_key();
+            if let Ok(body) = p.verify(&key) {
+                match Rules::from_toml(&body.rules_toml)
+                    .map_err(|e| e.to_string())
+                    .and_then(|r| shared.engine().apply_policy(r))
+                {
+                    Ok(()) => tracing::info!("signed policy version {} is in force", body.version),
+                    Err(e) => tracing::error!("the saved signed policy was not applied: {e}"),
+                }
+            } else {
+                shared.engine().integrity_alert(
+                    "the saved signed policy no longer matches the operator key and was ignored"
+                        .into(),
+                );
+            }
+        }
+        let n = shared.engine().rules().notify.clone();
+        if let (Some(url), Some(token)) = (n.fleet_url, n.fleet_token) {
+            fleet_sync(shared.clone(), state.clone(), url, token, stop.clone());
+        }
+    }
     let (dns_tx, dns_rx) = sync_channel::<(String, u64)>(4096);
     let dns_rx = if dns && !simulate && shared.engine().rules().dns_burst > 0 {
         match aegis_platform::start_dns(dns_tx) {

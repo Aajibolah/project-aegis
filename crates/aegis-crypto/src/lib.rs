@@ -1,6 +1,7 @@
 //! Operator keys, signed unlock tokens and crash-safe file sealing.
 
 pub mod keys;
+pub mod policy;
 pub mod seal;
 pub mod token;
 

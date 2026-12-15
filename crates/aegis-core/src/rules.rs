@@ -65,6 +65,12 @@ pub struct Rules {
     /// Meant for build output and scratch space. Activity in them is not
     /// watched at all, so keep them narrow; the daemon refuses very broad ones.
     pub exempt_folders: Vec<PathBuf>,
+    /// Inline guard: largest file that is copied to the vault, in MiB.
+    pub vault_max_file_mb: u64,
+    /// Inline guard: size of the whole vault, in MiB.
+    pub vault_budget_mb: u64,
+    /// Inline guard: days a program's copies are kept.
+    pub vault_keep_days: u64,
 }
 
 /// Unix-style text of a path, so rules written for the protected machine
@@ -110,6 +116,9 @@ impl Default for Rules {
             dropped_events_alert: 100,
             exempt: DEFAULT_EXEMPT.iter().map(|p| Exempt::path(p)).collect(),
             exempt_folders: Vec::new(),
+            vault_max_file_mb: 256,
+            vault_budget_mb: 2048,
+            vault_keep_days: 7,
         }
     }
 }
@@ -176,6 +185,14 @@ impl Rules {
                     ));
                 }
             }
+        }
+        if self.vault_max_file_mb == 0
+            || self.vault_budget_mb < self.vault_max_file_mb
+            || self.vault_keep_days == 0
+        {
+            return Err(RulesError::Invalid(
+                "vault limits must be positive, and the budget at least one file",
+            ));
         }
         for folder in &self.exempt_folders {
             let text = unix_text(folder);

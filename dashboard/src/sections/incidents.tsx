@@ -213,8 +213,8 @@ export function Incidents({ incidents, approved, ...rest }: Props) {
           <Card className={cn("gap-3 px-5 py-4 transition-opacity duration-200", i.status === "released" && "opacity-55")}>
             <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
               <span className={cn("size-2 rounded-full", tiers[i.tier].bg)} />
-              <span className="font-mono text-sm">{i.kind === "sensor_blind" ? "Sensors dropped events" : baseName(i.binary)}</span>
-              {i.kind !== "sensor_blind" && <span className="font-mono text-xs text-muted-foreground">pid {i.process.pid}</span>}
+              <span className="font-mono text-sm">{i.kind === "sensor_blind" ? "Sensors dropped events" : i.kind === "integrity" ? "Saved state failed its check" : baseName(i.binary)}</span>
+              {i.kind === "process" && <span className="font-mono text-xs text-muted-foreground">pid {i.process.pid}</span>}
               {i.identity?.uid != null && <span className="font-mono text-xs text-muted-foreground">uid {i.identity.uid}</span>}
               {i.identity?.container && <span className="font-mono text-xs text-muted-foreground">container {i.identity.container.slice(0, 12)}</span>}
               <Badge variant="outline" className={tiers[i.tier].text}>

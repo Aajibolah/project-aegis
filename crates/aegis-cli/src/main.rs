@@ -46,6 +46,27 @@ struct Server {
 }
 
 #[derive(Subcommand)]
+enum VaultAction {
+    /// List programs that have copies, and how many files each saved.
+    List,
+    /// Put back what a program damaged.
+    Restore {
+        /// The incident whose program's copies to restore.
+        #[arg(long)]
+        incident_id: String,
+        /// Restore under this folder, keeping the original paths, instead of
+        /// over the originals. Safer: look first, then copy what you want.
+        #[arg(long)]
+        to: Option<PathBuf>,
+    },
+    /// Delete the copies of programs not seen for a while (done at startup too).
+    Purge {
+        #[arg(long, default_value_t = 7)]
+        days: u64,
+    },
+}
+
+#[derive(Subcommand)]
 enum Command {
     /// Make operator and recovery key pairs. Run this on a machine other than
     /// the one Aegis protects, and copy only the .pub files to it.
@@ -92,8 +113,18 @@ enum Command {
         /// Block new connections at tier 1 instead of only alerting.
         #[arg(long)]
         tier1_block_network: bool,
+        /// Inline guard (with --enforce, Linux, root): before a suspicious
+        /// program opens a file, keep a safe copy; refuse it once suspended.
+        /// Adds a short wait to every file open under --watch folders.
+        #[arg(long)]
+        guard: bool,
         #[arg(long, default_value = DEFAULT_LISTEN)]
         listen: SocketAddr,
+    },
+    /// Safe copies taken by the inline guard, for undoing damage.
+    Vault {
+        #[command(subcommand)]
+        action: VaultAction,
     },
     /// Show the running daemon's status.
     Status(Server),
@@ -221,6 +252,49 @@ fn read_token(path: &Path) -> Result<UnlockToken> {
     serde_json::from_str(&text).context("not an Aegis unlock token")
 }
 
+fn vault(state: &StateDir, action: VaultAction) -> Result<()> {
+    use aegis_platform::vault::{owner, Vault};
+    let mut v = Vault::open(&state.file("vault"), u64::MAX, u64::MAX)?;
+    match action {
+        VaultAction::List => {
+            let owners = v.owners();
+            if owners.is_empty() {
+                println!("The vault is empty.");
+            }
+            for name in owners {
+                let entries = v.entries(&name)?;
+                let bytes: u64 = entries.iter().map(|e| e.size).sum();
+                let program = entries
+                    .first()
+                    .map_or_else(String::new, |e| e.binary.display().to_string());
+                println!(
+                    "{name}  {} file(s), {bytes} bytes  {program}",
+                    entries.len()
+                );
+            }
+        }
+        VaultAction::Restore { incident_id, to } => {
+            let incidents: Vec<aegis_daemon::Incident> =
+                state.load_json("incidents.json")?.unwrap_or_default();
+            let incident = incidents
+                .iter()
+                .find(|i| i.id == incident_id)
+                .with_context(|| format!("no incident {incident_id} in {}", state.0.display()))?;
+            let name = owner(&incident.process);
+            let count = v.restore(&name, to.as_deref())?;
+            match to {
+                Some(dir) => println!("Copied {count} file(s) under {}.", dir.display()),
+                None => println!("Restored {count} file(s) over the originals."),
+            }
+        }
+        VaultAction::Purge { days } => {
+            let n = v.purge_older_than(std::time::Duration::from_secs(days * 86_400));
+            println!("Removed {n} folder(s).");
+        }
+    }
+    Ok(())
+}
+
 fn replay(file: &Path, rules: Rules, seed: u64) -> Result<()> {
     let config = EngineConfig {
         rules,
@@ -315,6 +389,7 @@ async fn main() -> Result<()> {
             watch,
             rules,
             tier1_block_network,
+            guard,
             listen,
         } => {
             // A demo needs no setup: it keeps throwaway state in the temp directory.
@@ -350,9 +425,11 @@ async fn main() -> Result<()> {
                 simulate,
                 watch,
                 listen,
+                guard,
             })
             .await?;
         }
+        Command::Vault { action } => vault(&state, action)?,
         Command::Status(server) => {
             println!(
                 "{}",

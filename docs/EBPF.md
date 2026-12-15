@@ -1,6 +1,6 @@
 # eBPF design note
 
-Status: **planned, not built.** Phase B of the [capability review](planning/capability-review-and-security-roadmap.md). Nothing in this repository loads eBPF today.
+Status: **planned, not built.** (A first step exists: the inline guard in 0.3.0 uses fanotify permission events, not eBPF, to refuse a flagged program's file opens and copy files before they are opened. See the Containment page of the documentation. It does not see connections, or opens outside the watched folders, which is what eBPF would add.) Phase B of the [capability review](planning/capability-review-and-security-roadmap.md). Nothing in this repository loads eBPF today.
 
 ## Why
 

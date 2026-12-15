@@ -11,7 +11,10 @@ use aegis_core::{
 };
 use aegis_crypto::{TokenError, UnlockToken, UsedNonces, VerifyingKey};
 use aegis_ml::{Detector, Scores};
-use aegis_platform::{PlatformError, Responder};
+use aegis_platform::{
+    guard::{GuardMode, GuardTable},
+    PlatformError, Responder,
+};
 use dashmap::DashMap;
 use rand::{rngs::OsRng, RngCore};
 use serde::{Deserialize, Serialize};
@@ -57,6 +60,8 @@ pub enum IncidentKind {
     Process,
     /// The sensors dropped events, so activity went unscored for a while.
     SensorBlind,
+    /// A saved file failed its checksum at startup and was discarded.
+    Integrity,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -185,6 +190,8 @@ pub struct Engine {
     exemptions: Exemptions,
     /// Programs approved from the dashboard, kept across restarts.
     approvals: Vec<Approval>,
+    /// Told which processes the inline guard should act on. Only in enforce mode.
+    guard: Option<GuardTable>,
     /// Processes given a group of their own at their first anomaly.
     prepared: HashSet<ProcessKey>,
     pub events_total: u64,
@@ -198,6 +205,14 @@ fn push_log(incident: &mut Incident, line: String) {
     if incident.log.len() > INCIDENT_LOG {
         let extra = incident.log.len() - INCIDENT_LOG;
         incident.log.drain(..extra);
+    }
+}
+
+fn guard_mode(tier: ThreatTier) -> GuardMode {
+    if tier == ThreatTier::Suspend {
+        GuardMode::Deny
+    } else {
+        GuardMode::Vault
     }
 }
 
@@ -222,6 +237,7 @@ impl Engine {
             records: VecDeque::new(),
             exemptions,
             approvals: Vec::new(),
+            guard: None,
             prepared: HashSet::new(),
             events_total: 0,
             exempt_events: 0,
@@ -242,6 +258,35 @@ impl Engine {
             self.incidents.insert(i.id.clone(), i);
         }
         self.nonces = nonces;
+    }
+
+    /// Connects the inline guard. Suspicious processes are copied from at
+    /// their first anomaly and refused once suspended. Does nothing in dry run.
+    pub fn set_guard(&mut self, table: GuardTable) {
+        // Contained processes stay refused across a restart.
+        for i in self.incidents.values() {
+            if i.kind == IncidentKind::Process
+                && i.is_open()
+                && matches!(i.status, IncidentStatus::Contained | IncidentStatus::Failed)
+            {
+                table.set(i.process, guard_mode(i.tier));
+            }
+        }
+        self.guard = Some(table);
+    }
+
+    fn guard_set(&self, key: ProcessKey, mode: GuardMode) {
+        if self.config.mode == Mode::Enforce {
+            if let Some(g) = &self.guard {
+                g.set(key, mode);
+            }
+        }
+    }
+
+    fn guard_clear(&self, key: ProcessKey) {
+        if let Some(g) = &self.guard {
+            g.clear(key);
+        }
     }
 
     pub fn rules(&self) -> &Rules {
@@ -338,6 +383,9 @@ impl Engine {
             && !self.released.contains(&key)
             && self.prepared.insert(key)
         {
+            if let Some(g) = &self.guard {
+                g.set(key, GuardMode::Vault);
+            }
             match self.responder.prepare(key) {
                 Ok(note) if !note.is_empty() => tracing::info!(pid = key.pid, "{note}"),
                 Ok(_) | Err(PlatformError::Unsupported(_)) => {}
@@ -385,6 +433,7 @@ impl Engine {
     fn escalate(&mut self, event: &SecurityEvent, tier: ThreatTier, score: f64) {
         let key = event.process;
         self.policies.insert(key, tier);
+        self.guard_set(key, guard_mode(tier));
         let action = match tier {
             ThreatTier::Alert if self.config.tier1_blocks_network => Some(ThreatTier::NetworkBlock),
             ThreatTier::Alert | ThreatTier::Clean => None,
@@ -468,6 +517,31 @@ impl Engine {
         self.dirty = true;
     }
 
+    /// Opens an incident saying saved state failed its integrity check. It stays
+    /// open until an operator acknowledges it with a signed token.
+    pub fn integrity_alert(&mut self, note: String) {
+        let now = crate::unix_secs();
+        tracing::error!("{note}");
+        let id = incident_id();
+        self.incidents.insert(
+            id.clone(),
+            Incident {
+                id,
+                kind: IncidentKind::Integrity,
+                process: NO_PROCESS,
+                binary: PathBuf::from("aegis saved state"),
+                identity: ProcessIdentity::default(),
+                tier: ThreatTier::Alert,
+                status: IncidentStatus::Alert,
+                score: 0.0,
+                opened_at: now,
+                updated_at: now,
+                log: vec![note],
+            },
+        );
+        self.dirty = true;
+    }
+
     /// Processes whose containment must survive a restart.
     pub fn contained(&self) -> Vec<ProcessKey> {
         self.incidents
@@ -506,7 +580,7 @@ impl Engine {
     fn release(&mut self, id: &str, now: u64, note: &str) -> Result<Incident, String> {
         let incident = &self.incidents[id];
         let (key, status, kind) = (incident.process, incident.status, incident.kind);
-        if kind == IncidentKind::SensorBlind {
+        if kind != IncidentKind::Process {
             let incident = self.incidents.get_mut(id).expect("checked by the caller");
             incident.status = IncidentStatus::Released;
             incident.updated_at = now;
@@ -533,6 +607,7 @@ impl Engine {
             }
         }
         self.policies.remove(&key);
+        self.guard_clear(key);
         self.released.insert(key);
         if let Some(t) = self.processes.get_mut(&key) {
             t.view.streak = 0;
@@ -645,6 +720,7 @@ impl Engine {
             keep
         });
         for key in gone {
+            self.guard_clear(key);
             if self.prepared.remove(&key) && self.config.mode == Mode::Enforce {
                 if let Err(e) = self.responder.forget(key) {
                     tracing::debug!(pid = key.pid, "cannot remove tracking group: {e}");
@@ -864,6 +940,61 @@ pub(crate) mod tests {
         assert!(engine.revoke(&binary));
         assert!(!engine.revoke(&binary));
         assert!(engine.handle(events.last().unwrap()).is_some());
+    }
+
+    #[test]
+    fn the_guard_follows_a_process_from_first_anomaly_to_release() {
+        use aegis_platform::guard::{GuardMode, GuardTable};
+        let keys = OperatorKeys::generate();
+        let (mut engine, now) = trained(Mode::Enforce, Arc::default(), &keys, 9);
+        let table = GuardTable::default();
+        engine.set_guard(table.clone());
+        let events = scenario(Scenario::Ransomware, now + 1000);
+        let pid = events[0].process;
+        let mut saw_vault = false;
+        for e in &events {
+            engine.handle(e);
+            saw_vault |= table
+                .get(pid.pid)
+                .is_some_and(|(_, m)| m == GuardMode::Vault);
+        }
+        assert!(saw_vault, "copies start at the first anomalous event");
+        assert_eq!(table.get(pid.pid).unwrap().1, GuardMode::Deny);
+
+        let id = engine.incidents()[0].id.clone();
+        engine
+            .unlock(
+                &UnlockToken::issue(&keys.signing, &id, "host", 500, 60),
+                500,
+            )
+            .unwrap();
+        assert!(table.get(pid.pid).is_none());
+    }
+
+    #[test]
+    fn dry_run_never_arms_the_guard() {
+        use aegis_platform::guard::GuardTable;
+        let keys = OperatorKeys::generate();
+        let (mut engine, now) = trained(Mode::DryRun, Arc::default(), &keys, 9);
+        let table = GuardTable::default();
+        engine.set_guard(table.clone());
+        play(&mut engine, Scenario::Ransomware, now + 1000);
+        assert!(table.is_empty());
+    }
+
+    #[test]
+    fn an_integrity_alert_stays_open_until_a_signed_acknowledgement() {
+        let keys = OperatorKeys::generate();
+        let (mut engine, _) = trained(Mode::Enforce, Arc::default(), &keys, 9);
+        engine.integrity_alert("the saved baseline failed its checksum".into());
+        let incident = engine.incidents().remove(0);
+        assert_eq!(incident.kind, IncidentKind::Integrity);
+        assert!(incident.is_open());
+        let token = UnlockToken::issue(&keys.signing, &incident.id, "host", 500, 60);
+        assert_eq!(
+            engine.unlock(&token, 500).unwrap().status,
+            IncidentStatus::Released
+        );
     }
 
     #[test]

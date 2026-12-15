@@ -9,8 +9,10 @@ use std::{path::PathBuf, sync::mpsc::SyncSender, sync::Arc};
 use aegis_core::{ProcessKey, SecurityEvent, ThreatTier};
 
 pub mod dirents;
+pub mod guard;
 pub mod procfs;
 pub mod simulate;
+pub mod vault;
 
 #[cfg(target_os = "linux")]
 pub mod linux;
@@ -104,5 +106,22 @@ pub fn system_responder() -> Result<Arc<dyn Responder>, PlatformError> {
     #[cfg(not(target_os = "linux"))]
     {
         Err(PlatformError::Unsupported("enforcement"))
+    }
+}
+
+/// Starts the inline guard on platforms that support it.
+pub fn start_guard(
+    watch: &[PathBuf],
+    table: guard::GuardTable,
+    vault: Option<Arc<std::sync::Mutex<vault::Vault>>>,
+) -> Result<(), PlatformError> {
+    #[cfg(target_os = "linux")]
+    {
+        linux::start_guard(watch, table, vault)
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = (watch, table, vault);
+        Err(PlatformError::Unsupported("the inline guard"))
     }
 }

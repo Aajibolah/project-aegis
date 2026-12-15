@@ -14,6 +14,7 @@ use aegis_core::{ProcessIdentity, ProcessKey};
 use crate::{procfs, EventSink, PlatformError};
 
 mod files;
+mod guard;
 mod names;
 mod network;
 mod responder;
@@ -103,4 +104,22 @@ pub fn start_sensors(watch: &[PathBuf], sink: EventSink) -> Result<Vec<String>, 
     network::start(sink)?;
     started.push("outbound TCP sampling".into());
     Ok(started)
+}
+
+/// Starts the inline guard: opens by processes in `table` are refused or copied
+/// to the vault before they proceed. Needs root. Costs a short wait on every
+/// file open under the watched folders, so it is opt-in.
+pub fn start_guard(
+    watch: &[PathBuf],
+    table: crate::guard::GuardTable,
+    vault: Option<std::sync::Arc<std::sync::Mutex<crate::vault::Vault>>>,
+) -> Result<(), PlatformError> {
+    let watch: Vec<PathBuf> = watch
+        .iter()
+        .map(|p| {
+            p.canonicalize()
+                .map_err(|e| PlatformError::Failed(format!("cannot guard {}: {e}", p.display())))
+        })
+        .collect::<Result<_, _>>()?;
+    guard::start(watch, table, vault)
 }

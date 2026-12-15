@@ -3,7 +3,7 @@ resolver = "2"
 members = ["crates/*"]
 
 [workspace.package]
-version = "0.2.1"
+version = "0.3.0"
 edition = "2021"
 license = "Apache-2.0 OR MIT"
 repository = "https://github.com/Aajibolah/project-aegis"
@@ -26,6 +26,7 @@ rand = "0.8"
 hex = "0.4"
 tempfile = "3"
 sha2 = "0.10"
+hmac = "0.12"
 
 [profile.dev]
 debug = 0

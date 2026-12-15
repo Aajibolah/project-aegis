@@ -25,7 +25,7 @@ use rand::{rngs::StdRng, Rng, SeedableRng};
 use crate::{
     api::{router, Shared},
     engine::{Approval, Engine, EngineConfig, Incident, Mode},
-    state::StateDir,
+    state::{Signed, StateDir},
 };
 
 const INCIDENTS: &str = "incidents.json";
@@ -52,9 +52,20 @@ struct LoadedBaseline {
 
 /// The saved baseline, or `None` when there is none or it is from an older
 /// version, in which case the engine learns again from scratch.
-fn load_baseline(state: &StateDir) -> Result<Option<Detector>> {
-    let Some(value) = state.load_json::<serde_json::Value>(BASELINE)? else {
-        return Ok(None);
+fn load_baseline(state: &StateDir, alerts: &mut Vec<String>) -> Result<Option<Detector>> {
+    let value = match state.load_signed::<serde_json::Value>(BASELINE)? {
+        Signed::Missing => return Ok(None),
+        Signed::Valid(v) => v,
+        Signed::Legacy(v) => {
+            tracing::info!("the saved baseline has no checksum yet; it is signed from now on");
+            v
+        }
+        Signed::Tampered(why) => {
+            alerts.push(format!(
+                "the saved baseline was discarded and is being learned again: {why}"
+            ));
+            return Ok(None);
+        }
     };
     match value.get("format").and_then(serde_json::Value::as_u64) {
         Some(f) if f == u64::from(BASELINE_FORMAT) => {
@@ -82,6 +93,8 @@ pub struct Options {
     pub simulate: bool,
     pub watch: Vec<PathBuf>,
     pub listen: SocketAddr,
+    /// Turn on the inline guard (needs enforce mode on Linux).
+    pub guard: bool,
 }
 
 /// Trains the simulator's baseline so a demo is useful immediately.
@@ -111,6 +124,51 @@ fn simulate_background(sender: SyncSender<SecurityEvent>, stop: Arc<AtomicBool>)
     });
 }
 
+/// Starts the inline guard and says what happened. A failure is reported,
+/// not fatal: the rest of Aegis keeps working without it.
+fn start_guard(
+    engine: &mut Engine,
+    mode: Mode,
+    simulate: bool,
+    watch: &[PathBuf],
+    state: &StateDir,
+) -> String {
+    use aegis_platform::{guard::GuardTable, vault::Vault};
+    if mode != Mode::Enforce || simulate {
+        return "inline guard OFF (needs --enforce)".into();
+    }
+    if watch.is_empty() {
+        return "inline guard OFF (no --watch folder)".into();
+    }
+    let rules = engine.rules();
+    let (max_file, budget, keep) = (
+        rules.vault_max_file_mb << 20,
+        rules.vault_budget_mb << 20,
+        Duration::from_secs(rules.vault_keep_days * 86_400),
+    );
+    let vault = match Vault::open(&state.file("vault"), max_file, budget) {
+        Ok(mut v) => {
+            let purged = v.purge_older_than(keep);
+            if purged > 0 {
+                tracing::info!("removed {purged} old vault folder(s)");
+            }
+            Arc::new(Mutex::new(v))
+        }
+        Err(e) => return format!("inline guard OFF (cannot open the vault: {e})"),
+    };
+    let table = GuardTable::default();
+    match aegis_platform::start_guard(watch, table.clone(), Some(vault)) {
+        Ok(()) => {
+            engine.set_guard(table);
+            "inline guard: suspicious programs are copied from, then refused once suspended".into()
+        }
+        Err(e) => {
+            tracing::warn!("inline guard is not running: {e}");
+            format!("inline guard OFF ({e})")
+        }
+    }
+}
+
 /// Saves what must survive a restart. Simulated data is never persisted.
 fn persist(shared: &Shared, state: &StateDir, simulate: bool, baseline: bool) {
     if simulate {
@@ -131,7 +189,7 @@ fn persist(shared: &Shared, state: &StateDir, simulate: bool, baseline: bool) {
     if let Some((incidents, nonces, approvals)) = changed {
         let result = state
             .save_json(NONCES, &nonces)
-            .and_then(|()| state.save_json(APPROVALS, &approvals))
+            .and_then(|()| state.save_signed(APPROVALS, &approvals))
             .and_then(|()| state.save_json(INCIDENTS, &incidents));
         if let Err(e) = result {
             tracing::error!("cannot save incidents: {e:#}");
@@ -143,7 +201,7 @@ fn persist(shared: &Shared, state: &StateDir, simulate: bool, baseline: bool) {
             format: BASELINE_FORMAT,
             detector: &d,
         };
-        if let Err(e) = state.save_json(BASELINE, &saved) {
+        if let Err(e) = state.save_signed(BASELINE, &saved) {
             tracing::error!("cannot save baseline: {e:#}");
         }
     }
@@ -212,6 +270,7 @@ pub async fn run(options: Options) -> Result<()> {
         simulate,
         watch,
         listen,
+        guard,
     } = options;
     rules.validate()?;
     if !listen.ip().is_loopback() {
@@ -242,10 +301,11 @@ pub async fn run(options: Options) -> Result<()> {
         }
         Mode::DryRun => Arc::new(SimulatedResponder),
     };
+    let mut alerts = Vec::new();
     let saved: Option<Detector> = if simulate {
         None
     } else {
-        load_baseline(&state)?
+        load_baseline(&state, &mut alerts)?
     };
     let detector = saved.unwrap_or_else(|| Detector::new(rand::random()));
     let mut engine = Engine::new(config, detector, responder.clone());
@@ -255,8 +315,21 @@ pub async fn run(options: Options) -> Result<()> {
         let incidents: Vec<Incident> = state.load_json(INCIDENTS)?.unwrap_or_default();
         let nonces: UsedNonces = state.load_json(NONCES)?.unwrap_or_default();
         engine.restore(incidents, nonces);
-        let approvals: Vec<Approval> = state.load_json(APPROVALS)?.unwrap_or_default();
-        engine.restore_approvals(approvals);
+        match state.load_signed::<Vec<Approval>>(APPROVALS)? {
+            Signed::Missing => {}
+            Signed::Valid(list) => engine.restore_approvals(list),
+            Signed::Legacy(list) => {
+                engine.restore_approvals(list);
+                // Saved again with a checksum.
+                engine.dirty = true;
+            }
+            Signed::Tampered(why) => alerts.push(format!(
+                "the saved program approvals were discarded; approve them again if they are still wanted: {why}"
+            )),
+        }
+        for note in alerts {
+            engine.integrity_alert(note);
+        }
     }
     if mode == Mode::Enforce {
         // Tracking groups from a previous run that never led to containment.
@@ -282,6 +355,10 @@ pub async fn run(options: Options) -> Result<()> {
         // Sensors ignore events caused by the daemon itself.
         aegis_platform::start_sensors(&watch, EventSink::new(sender.clone(), dropped.clone()))?
     };
+    let mut sensors = sensors;
+    if guard {
+        sensors.push(start_guard(&mut engine, mode, simulate, &watch, &state));
+    }
     for s in &sensors {
         tracing::info!("sensor: {s}");
     }
@@ -308,4 +385,51 @@ pub async fn run(options: Options) -> Result<()> {
     let _ = worker.join();
     tracing::info!("stopped; any active containment stays in place until released");
     served.map_err(Into::into)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn save(state: &StateDir) {
+        let detector = Detector::new(5);
+        let saved = SavedBaseline {
+            format: BASELINE_FORMAT,
+            detector: &detector,
+        };
+        state.save_signed(BASELINE, &saved).unwrap();
+    }
+
+    #[test]
+    fn a_signed_baseline_loads_and_an_edited_one_raises_an_alert() {
+        let dir = tempfile::tempdir().unwrap();
+        let state = StateDir(dir.path().to_path_buf());
+        let mut alerts = Vec::new();
+        assert!(load_baseline(&state, &mut alerts).unwrap().is_none());
+        assert!(alerts.is_empty(), "no file is not tampering");
+
+        save(&state);
+        assert!(load_baseline(&state, &mut alerts).unwrap().is_some());
+        assert!(alerts.is_empty());
+
+        let text = std::fs::read_to_string(state.file(BASELINE)).unwrap();
+        std::fs::write(state.file(BASELINE), text.replacen("0", "1", 3)).unwrap();
+        assert!(load_baseline(&state, &mut alerts).unwrap().is_none());
+        assert_eq!(alerts.len(), 1, "{alerts:?}");
+    }
+
+    #[test]
+    fn a_baseline_without_a_checksum_is_accepted_once() {
+        let dir = tempfile::tempdir().unwrap();
+        let state = StateDir(dir.path().to_path_buf());
+        let detector = Detector::new(5);
+        let saved = SavedBaseline {
+            format: BASELINE_FORMAT,
+            detector: &detector,
+        };
+        state.save_json(BASELINE, &saved).unwrap();
+        let mut alerts = Vec::new();
+        assert!(load_baseline(&state, &mut alerts).unwrap().is_some());
+        assert!(alerts.is_empty());
+    }
 }

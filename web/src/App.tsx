@@ -5,17 +5,15 @@ import { Accordion, AccordionContent, AccordionItem, AccordionTrigger } from "@/
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Card } from "@/components/ui/card"
+import { DOWNLOAD, REPO, VERSION } from "@/lib/site"
 import { cn } from "@/lib/utils"
 import { Workflow } from "@/sections/workflow"
 
-const REPO = "https://github.com/Aajibolah/project-aegis"
-const VERSION = "0.2.1"
-const DOWNLOAD = `${REPO}/releases/download/v${VERSION}`
 
 const tiers = [
-  { range: "0.50 – 0.74", name: "Alert", color: "bg-tier1", body: "Alerts you, or optionally blocks new connections. Copy-on-write quarantine is planned and not built yet." },
+  { range: "0.50 – 0.74", name: "Alert", color: "bg-tier1", body: "Alerts you, or optionally blocks new connections. With the optional inline guard, the program is also copied from before it opens each file, so damage can be undone." },
   { range: "0.75 – 0.89", name: "Network block", color: "bg-tier2", body: "New connections from the process tree are dropped, cutting off a command server. Existing ones are not touched." },
-  { range: "0.90 – 1.00", name: "Suspend", color: "bg-tier3", body: "The process tree is frozen with the cgroup freezer until you release it with a signed token. A SIGCONT cannot undo it." },
+  { range: "0.90 – 1.00", name: "Suspend", color: "bg-tier3", body: "The process tree is frozen with the cgroup freezer until you release it with a signed token. A SIGCONT cannot undo it. With the guard on, its file opens are refused too." },
 ]
 
 const guardrails = [
@@ -25,21 +23,23 @@ const guardrails = [
   ["Exemptions by full path", "A program is skipped only by its full path, only while root owns it and nobody else can replace it, and optionally only while its hash matches. A fake \"sshd\" in a user folder gets no pass."],
   ["Keys stay with you", "Secret keys are made on your own computer. The protected machine only holds the public halves, so an intruder cannot sign their own unlock."],
   ["Dry run first", "Dry run is the default. It records what Aegis would have done without changing anything."],
-  ["Signed unlock", "Releasing containment takes an Ed25519 signature from your operator key."],
+  ["Signed unlock and approval", "Releasing containment, or approving a program as a false alarm, takes an Ed25519 signature from your operator key. A release token cannot be used as an approval."],
+  ["Signed saved state", "What Aegis learned and the programs you approved are saved with a checksum. A file that fails it is discarded and raises an alert. The key can be sealed to the machine's TPM."],
 ]
 
 const roadmap = [
-  ["Done", "Preview, version 0.2.1", "Anomaly engine, dashboard, and on Linux: write, rename, delete and network monitoring, freezing that cannot be undone by a signal, signed unlock, a one-script install, and the fixes from the first security review."],
+  ["Done", "Preview, version 0.3.0", "Anomaly engine, dashboard, and on Linux: write, rename, delete and network monitoring, freezing that a signal cannot undo, signed unlock and approvals, an optional inline guard with a vault of safe copies, signed saved state, and a one-script install."],
   ["Next", "Quiet watching", "Week-long watch-only runs on real machines, then fixes for false alarms."],
-  ["Then", "Proven and deeper", "Tuning, tests against realistic attacks, eBPF inline blocking, quarantine and TPM-backed keys."],
+  ["Then", "Proven and deeper", "Tuning, tests against realistic attacks, eBPF sensors, copy-on-write snapshots, TPM sealing tried on real hardware, and opt-in telemetry (off by default, counters only)."],
   ["Later", "Windows and macOS", "Depends on driver signing and Apple's Endpoint Security entitlement."],
 ]
 
 const faq = [
   ["Can I run it today?", "As an early preview, version 0.2.1. Try simulate mode anywhere, or run it in dry run on Linux. It has not been proven against real malware, so do not rely on it for protection."],
-  ["Do you host anything?", "No. The daemon runs and decides on your own machine. There is no Aegis cloud, account or telemetry endpoint."],
+  ["Do you host anything?", "No. The daemon runs and decides on your own machine. There is no Aegis cloud, account or telemetry endpoint today. A future release is planned to add telemetry that is off by default, shows you exactly what it would send, and only counts things."],
   ["Who holds the keys?", "You do. Make them on your own computer with aegisd keygen and copy only the two public files to the protected machine."],
-  ["Upgrading from 0.1.0?", "Read the migration notes first. New keys are made off the machine, exemptions now use full paths, and the learned baseline starts again."],
+  ["Upgrading from 0.1.0?", "Read the migration notes first. New keys are made off the machine, exemptions now use full paths, and the learned baseline starts again. Upgrading from 0.2.x needs nothing."],
+  ["Where are the instructions?", "In the docs: install steps, every setting and command, how the detection works, and what to do about false alarms."],
   ["Does it replace antivirus or EDR?", "No. It is meant as an extra containment layer for behaviour that looks like an attack in progress."],
 ]
 
@@ -67,6 +67,7 @@ export default function App() {
           </a>
           <nav className="flex items-center gap-1">
             <Button asChild variant="ghost" size="sm" className="hidden sm:inline-flex"><a href="#workflow">Workflow</a></Button>
+            <Button asChild variant="ghost" size="sm"><a href="#/docs">Docs</a></Button>
             <Button asChild variant="ghost" size="sm" className="hidden sm:inline-flex"><a href="#self-host">Self-hosting</a></Button>
             <Button asChild variant="outline" size="sm"><a href={REPO}><GitFork /> GitHub</a></Button>
           </nav>
@@ -91,16 +92,16 @@ export default function App() {
           <Reveal delay={180} className="mt-8 flex flex-wrap gap-3">
             <Button asChild size="lg"><a href="#workflow">See how it works <ArrowDown /></a></Button>
             <Button asChild size="lg" variant="outline"><a href={`${REPO}/releases/tag/v${VERSION}`}><Download /> Download {VERSION}</a></Button>
-            <Button asChild size="lg" variant="ghost"><a href={`${REPO}/blob/main/docs/SCOPE.md`}><BookOpen /> Read the scope</a></Button>
+            <Button asChild size="lg" variant="ghost"><a href="#/docs"><BookOpen /> Read the docs</a></Button>
           </Reveal>
         </div>
 
-        <Section id="workflow" title="Follow one event through the daemon" lead="Analysis happens off to the side. Once a process earns a policy, its later events skip analysis because the policy is already in force. Calls are not blocked inside the kernel yet.">
+        <Section id="workflow" title="Follow one event through the daemon" lead="Analysis happens off to the side. Once a process earns a policy, its later events skip analysis because the policy is already in force. The optional inline guard can refuse a flagged process's file opens before they happen; blocking everything inside the kernel with eBPF is still ahead.">
           <Workflow />
         </Section>
 
         <Section title="Responses that scale with confidence" lead="The score picks the tier, and only after the same process has been anomalous three times.">
-          <div className="grid gap-4 md:grid-cols-3">
+          <div className="grid grid-cols-[minmax(0,1fr)] gap-4 md:grid-cols-3">
             {tiers.map((t, i) => (
               <Reveal key={t.name} delay={i * 60}>
                 <Card className="h-full gap-3 px-6">
@@ -116,7 +117,7 @@ export default function App() {
         </Section>
 
         <Section title="Built to avoid hurting you" lead="A tool that can freeze processes and encrypt files needs firm limits.">
-          <dl className="grid gap-x-10 gap-y-8 sm:grid-cols-2 lg:grid-cols-3">
+          <dl className="grid grid-cols-[minmax(0,1fr)] gap-x-10 gap-y-8 sm:grid-cols-2 lg:grid-cols-3">
             {guardrails.map(([name, body], i) => (
               <Reveal key={name} delay={(i % 3) * 60}>
                 <dt className="font-medium">{name}</dt>
@@ -127,7 +128,7 @@ export default function App() {
         </Section>
 
         <Section id="self-host" title="Self-hosted by design" lead="Nothing of ours sits in the loop. Detection and decisions happen on the machine being protected, and the secret keys stay with you.">
-          <div className="grid gap-4 lg:grid-cols-2">
+          <div className="grid grid-cols-[minmax(0,1fr)] gap-4 lg:grid-cols-2">
             <Reveal>
               <Card className="h-full gap-4 px-6 sm:flex-row sm:items-start">
                 <Server className="size-5 shrink-0 text-signal" />
@@ -161,7 +162,7 @@ sudo ./aegis/install.sh \\
         </Section>
 
         <Section title="Roadmap">
-          <ol className="grid gap-6 sm:grid-cols-2 lg:grid-cols-4">
+          <ol className="grid grid-cols-[minmax(0,1fr)] gap-6 sm:grid-cols-2 lg:grid-cols-4">
             {roadmap.map(([phase, name, body], i) => (
               <li key={phase}>
                 <Reveal delay={i * 60} className="border-t-2 pt-4">

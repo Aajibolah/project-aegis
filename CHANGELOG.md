@@ -1,6 +1,6 @@
 # Changelog
 
-## 2026-12-15 WCAST: Windows and macOS detection agent (unreleased)
+## 2026-12-15 WCAST: Windows detection agent, macOS unverified (unreleased)
 
 - On Windows and macOS `aegisd daemon --watch FOLDER` now runs, using the system's file change notifications (`notify`). Events carry real entropy, magic-number and rename information, and feed the same scoring, decoys, alerts and fleet reporting. They cannot name the program, so everything is attributed to "host activity"; nothing can be contained, so it is dry run only. Tested on Windows with real file changes.
 - Decoys are now planted before the sensors start, so the daemon's own writes are never counted.

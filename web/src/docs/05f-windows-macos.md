@@ -18,6 +18,6 @@ It uses the system's own change notifications (ReadDirectoryChangesW on Windows,
 - **It cannot contain anything.** Freezing a program and blocking its network need a signed kernel driver on Windows and Apple's Endpoint Security permission on macOS. The project has neither, so these systems run in dry run only, and `--enforce` is refused.
 - **There is no network sensor, no inline guard and no vault** on these systems.
 - Only the folders you name with `--watch` are seen.
-- The Windows build is tested on Windows, including real file changes. The macOS build is compiled and tested in CI on macOS but has not been tried by hand.
+- **Windows** is tested with real file changes. **macOS is not verified**: the code compiles there, but the one test that makes real file changes saw no event on the macOS CI machine, and nobody has debugged it on a Mac. Treat macOS as not working until that is fixed.
 
 The right way to read this: it is a smoke alarm for those machines, not a sprinkler.

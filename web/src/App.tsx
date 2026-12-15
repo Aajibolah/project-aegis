@@ -154,7 +154,7 @@ sudo ./aegis/install.sh \\
                   <p className="font-medium">Try it with pretend events, anywhere</p>
                   <pre className="mt-3 overflow-x-auto rounded-lg bg-background p-4 font-mono text-xs leading-6">{`# unpack the file for your system, then
 ./aegisd daemon --simulate`}</pre>
-                  <p className="mt-3 text-muted-foreground">Touches nothing. Works on Linux, macOS and Windows; live monitoring and enforcement are Linux only. The Windows and macOS programs are not code-signed, so your system may warn you.</p>
+                  <p className="mt-3 text-muted-foreground">Touches nothing. Works on Linux and Windows; live monitoring and enforcement are Linux only. macOS downloads are paused for now. The Windows program is not code-signed, so your system may warn you.</p>
                 </div>
               </Card>
             </Reveal>

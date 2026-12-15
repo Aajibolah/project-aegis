@@ -13,7 +13,7 @@ The simulator uses pretend events and touches nothing on your system.
 3. Open the address it prints. It looks like `http://127.0.0.1:7878/#token=…`.
 4. Press **Ransomware sweep**. After a few seconds an incident appears, the program is marked as suspended, and you can try **Release** or **Approve program** on it.
 
-The Windows and macOS programs are not code-signed, so your system may show a warning. Live protection works on Linux only; Windows and macOS can run the simulator.
+The Windows program is not code-signed, so your system may show a warning. macOS downloads are paused for now. Live protection works on Linux only; Windows can run the simulator.
 
 ## Install on Linux
 

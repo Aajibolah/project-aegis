@@ -432,10 +432,7 @@ impl Engine {
         let command = match &event.kind {
             EventKind::Exec { cmdline } => {
                 let argv: Vec<&str> = cmdline.split_whitespace().collect();
-                match signals::command_sign(&argv).filter(|_| self.config.rules.command_watch) {
-                    Some(sign) => Some(sign),
-                    None => return None,
-                }
+                Some(signals::command_sign(&argv).filter(|_| self.config.rules.command_watch)?)
             }
             _ => None,
         };

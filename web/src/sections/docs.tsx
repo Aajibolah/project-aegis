@@ -68,8 +68,8 @@ export function Docs({ slug }: { slug: string }) {
           </Button>
         </div>
       </header>
-      <div className="mx-auto grid max-w-6xl gap-8 px-5 py-8 lg:grid-cols-[16.5rem_minmax(0,1fr)]">
-        <nav aria-label="Documentation" className="lg:sticky lg:top-20 lg:self-start">
+      <div className="mx-auto grid max-w-6xl grid-cols-[minmax(0,1fr)] gap-6 px-5 py-8 lg:grid-cols-[16.5rem_minmax(0,1fr)] lg:gap-8">
+        <nav aria-label="Documentation" className="min-w-0 lg:sticky lg:top-20 lg:self-start">
           <ul className="flex gap-1 overflow-x-auto pb-2 lg:flex-col lg:overflow-visible lg:pb-0">
             {pages.map((p) => (
               <li key={p.slug} className="shrink-0">

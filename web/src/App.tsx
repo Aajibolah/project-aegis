@@ -30,13 +30,13 @@ const guardrails = [
 const roadmap = [
   ["Done", "Preview, version 0.3.0", "Anomaly engine, dashboard, and on Linux: write, rename, delete and network monitoring, freezing that a signal cannot undo, signed unlock and approvals, an optional inline guard with a vault of safe copies, signed saved state, and a one-script install."],
   ["Next", "Quiet watching", "Week-long watch-only runs on real machines, then fixes for false alarms."],
-  ["Then", "Proven and deeper", "Tuning, tests against realistic attacks, eBPF sensors, copy-on-write snapshots and TPM sealing tried on real hardware."],
+  ["Then", "Proven and deeper", "Tuning, tests against realistic attacks, eBPF sensors, copy-on-write snapshots, TPM sealing tried on real hardware, and opt-in telemetry (off by default, counters only)."],
   ["Later", "Windows and macOS", "Depends on driver signing and Apple's Endpoint Security entitlement."],
 ]
 
 const faq = [
   ["Can I run it today?", "As an early preview, version 0.2.1. Try simulate mode anywhere, or run it in dry run on Linux. It has not been proven against real malware, so do not rely on it for protection."],
-  ["Do you host anything?", "No. The daemon runs and decides on your own machine. There is no Aegis cloud, account or telemetry endpoint."],
+  ["Do you host anything?", "No. The daemon runs and decides on your own machine. There is no Aegis cloud, account or telemetry endpoint today. A future release is planned to add telemetry that is off by default, shows you exactly what it would send, and only counts things."],
   ["Who holds the keys?", "You do. Make them on your own computer with aegisd keygen and copy only the two public files to the protected machine."],
   ["Upgrading from 0.1.0?", "Read the migration notes first. New keys are made off the machine, exemptions now use full paths, and the learned baseline starts again. Upgrading from 0.2.x needs nothing."],
   ["Where are the instructions?", "In the docs: install steps, every setting and command, how the detection works, and what to do about false alarms."],
@@ -101,7 +101,7 @@ export default function App() {
         </Section>
 
         <Section title="Responses that scale with confidence" lead="The score picks the tier, and only after the same process has been anomalous three times.">
-          <div className="grid gap-4 md:grid-cols-3">
+          <div className="grid grid-cols-[minmax(0,1fr)] gap-4 md:grid-cols-3">
             {tiers.map((t, i) => (
               <Reveal key={t.name} delay={i * 60}>
                 <Card className="h-full gap-3 px-6">
@@ -117,7 +117,7 @@ export default function App() {
         </Section>
 
         <Section title="Built to avoid hurting you" lead="A tool that can freeze processes and encrypt files needs firm limits.">
-          <dl className="grid gap-x-10 gap-y-8 sm:grid-cols-2 lg:grid-cols-3">
+          <dl className="grid grid-cols-[minmax(0,1fr)] gap-x-10 gap-y-8 sm:grid-cols-2 lg:grid-cols-3">
             {guardrails.map(([name, body], i) => (
               <Reveal key={name} delay={(i % 3) * 60}>
                 <dt className="font-medium">{name}</dt>
@@ -128,7 +128,7 @@ export default function App() {
         </Section>
 
         <Section id="self-host" title="Self-hosted by design" lead="Nothing of ours sits in the loop. Detection and decisions happen on the machine being protected, and the secret keys stay with you.">
-          <div className="grid gap-4 lg:grid-cols-2">
+          <div className="grid grid-cols-[minmax(0,1fr)] gap-4 lg:grid-cols-2">
             <Reveal>
               <Card className="h-full gap-4 px-6 sm:flex-row sm:items-start">
                 <Server className="size-5 shrink-0 text-signal" />
@@ -162,7 +162,7 @@ sudo ./aegis/install.sh \\
         </Section>
 
         <Section title="Roadmap">
-          <ol className="grid gap-6 sm:grid-cols-2 lg:grid-cols-4">
+          <ol className="grid grid-cols-[minmax(0,1fr)] gap-6 sm:grid-cols-2 lg:grid-cols-4">
             {roadmap.map(([phase, name, body], i) => (
               <li key={phase}>
                 <Reveal delay={i * 60} className="border-t-2 pt-4">

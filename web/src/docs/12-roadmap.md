@@ -19,6 +19,7 @@ Where Aegis is, in plain terms. The full list with reasons is in [docs/ROADMAP.m
 4. **eBPF sensors.** The guard covers file opens in watched folders. eBPF would see every connection, including very short ones, and keep the identity of programs that exit instantly.
 5. **True copy-on-write snapshots**, to cover what a program changed before its first odd event.
 6. **TPM sealing tried on real hardware**, including the recovery key.
+7. **Opt-in telemetry** (planned for 0.4.0). Today Aegis sends nothing anywhere. A future release will let you choose to share anonymous counters so detection and crashes can be improved. It will be **off by default**, turned on by one setting, and `aegisd telemetry show` will print the exact message before anything is sent. It will contain only totals (version, platform, mode, health, and counts of events and incidents by tier). It will never contain file names or paths, program names, addresses, host names or file contents. You will be able to point it at a collector you run yourself.
 
 ## Later
 

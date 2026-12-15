@@ -24,6 +24,7 @@ Ordered by what stands between the preview and something you can rely on. Backgr
 | 4 | eBPF sensors, see [EBPF.md](EBPF.md) | The inline guard (built) stops opens of flagged programs, but only on watched folders and at a cost per open; eBPF would see every connect and keep identity of short lived processes | A connection under 10 ms is reported, and enforcement costs nothing on files nobody flagged |
 | 5 | Copy-on-write quarantine | The vault (built) copies files at the flagged program's first open; true copy-on-write snapshots would also cover what it changed before that | Reflink or snapshot based copies, and crash tests lose no data |
 | 6 | TPM-backed keys | The baseline and approvals are now signed (built); the signing key can be sealed with systemd-creds, but that path has not been tried on real TPM hardware, and the operator and recovery keys are still files | Tried on real TPM 2.0 machines, and the recovery key can be sealed too |
+| 7 | Opt-in telemetry (a future release, planned for 0.4.0) | We cannot improve detection or find crashes without knowing how Aegis behaves in the field | Off by default. Turned on with one setting. The exact payload can be printed with `aegisd telemetry show` before anything is sent. Aggregate counters only: version, platform, mode, health, and counts of events and incidents by tier. Never file names or paths, program names, addresses, host names or file contents. The destination is configurable, so it can point at your own collector, and the collector is open source |
 
 ## Later
 

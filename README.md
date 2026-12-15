@@ -96,7 +96,7 @@ The dashboard accepts the same token. Containment stays in place if the daemon s
 
 ## Hosting
 
-You host it yourself. There is no Aegis cloud, account or telemetry endpoint.
+You host it yourself. There is no Aegis cloud, account or telemetry endpoint today. Opt-in telemetry, off by default and counters only, is on the roadmap.
 
 ## Repository
 

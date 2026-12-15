@@ -9,6 +9,7 @@ pub mod fleet;
 pub mod notify;
 pub mod run;
 pub mod state;
+pub mod telemetry;
 
 pub use engine::{Engine, Incident, IncidentKind, IncidentStatus, Mode};
 pub use state::{generate_keys, KeySource, StateDir};

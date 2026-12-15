@@ -291,7 +291,8 @@ impl Engine {
     }
 
     pub fn handle(&mut self, event: &SecurityEvent) -> Option<Record> {
-        if self.exemptions.is_exempt(&event.binary) {
+        if self.exemptions.is_exempt(&event.binary) || self.config.rules.folder_exempt(&event.kind)
+        {
             self.exempt_events += 1;
             return None;
         }

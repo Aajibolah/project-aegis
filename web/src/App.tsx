@@ -9,7 +9,7 @@ import { cn } from "@/lib/utils"
 import { Workflow } from "@/sections/workflow"
 
 const REPO = "https://github.com/Aajibolah/project-aegis"
-const VERSION = "0.2.0"
+const VERSION = "0.2.1"
 const DOWNLOAD = `${REPO}/releases/download/v${VERSION}`
 
 const tiers = [
@@ -29,14 +29,14 @@ const guardrails = [
 ]
 
 const roadmap = [
-  ["Done", "Preview, version 0.2.0", "Anomaly engine, dashboard, and on Linux: write, rename, delete and network monitoring, freezing that cannot be undone by a signal, signed unlock, a one-script install, and the fixes from the first security review."],
+  ["Done", "Preview, version 0.2.1", "Anomaly engine, dashboard, and on Linux: write, rename, delete and network monitoring, freezing that cannot be undone by a signal, signed unlock, a one-script install, and the fixes from the first security review."],
   ["Next", "Quiet watching", "Week-long watch-only runs on real machines, then fixes for false alarms."],
   ["Then", "Proven and deeper", "Tuning, tests against realistic attacks, eBPF inline blocking, quarantine and TPM-backed keys."],
   ["Later", "Windows and macOS", "Depends on driver signing and Apple's Endpoint Security entitlement."],
 ]
 
 const faq = [
-  ["Can I run it today?", "As an early preview, version 0.2.0. Try simulate mode anywhere, or run it in dry run on Linux. It has not been proven against real malware, so do not rely on it for protection."],
+  ["Can I run it today?", "As an early preview, version 0.2.1. Try simulate mode anywhere, or run it in dry run on Linux. It has not been proven against real malware, so do not rely on it for protection."],
   ["Do you host anything?", "No. The daemon runs and decides on your own machine. There is no Aegis cloud, account or telemetry endpoint."],
   ["Who holds the keys?", "You do. Make them on your own computer with aegisd keygen and copy only the two public files to the protected machine."],
   ["Upgrading from 0.1.0?", "Read the migration notes first. New keys are made off the machine, exemptions now use full paths, and the learned baseline starts again."],

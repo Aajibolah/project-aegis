@@ -2,7 +2,7 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
-use crate::types::ThreatTier;
+use crate::types::{EventKind, ThreatTier};
 
 #[derive(Debug, thiserror::Error)]
 pub enum RulesError {
@@ -61,6 +61,26 @@ pub struct Rules {
     pub dropped_events_alert: u64,
     /// Programs that are never scored or contained, by full path.
     pub exempt: Vec<Exempt>,
+    /// Folders whose file activity is ignored, whichever program causes it.
+    /// Meant for build output and scratch space. Activity in them is not
+    /// watched at all, so keep them narrow; the daemon refuses very broad ones.
+    pub exempt_folders: Vec<PathBuf>,
+}
+
+/// Unix-style text of a path, so rules written for the protected machine
+/// behave the same wherever they are checked.
+fn unix_text(path: &Path) -> String {
+    path.to_string_lossy().replace('\\', "/")
+}
+
+/// True when `path` is `folder` or inside it, matching whole names only, so
+/// `/srv/build` does not cover `/srv/build-secrets`.
+fn inside(folder: &str, path: &str) -> bool {
+    let folder = folder.trim_end_matches('/');
+    path == folder
+        || path
+            .strip_prefix(folder)
+            .is_some_and(|rest| rest.starts_with('/'))
 }
 
 /// Where common system services live on the major distributions. Entries that
@@ -89,6 +109,7 @@ impl Default for Rules {
             beacon_history_ms: 30 * 60 * 1000,
             dropped_events_alert: 100,
             exempt: DEFAULT_EXEMPT.iter().map(|p| Exempt::path(p)).collect(),
+            exempt_folders: Vec::new(),
         }
     }
 }
@@ -156,7 +177,41 @@ impl Rules {
                 }
             }
         }
+        for folder in &self.exempt_folders {
+            let text = unix_text(folder);
+            if !text.starts_with('/') {
+                return Err(RulesError::Invalid("exempt folders must be absolute"));
+            }
+            if text.split('/').any(|part| part == "..") {
+                return Err(RulesError::Invalid("exempt folders must not contain .."));
+            }
+            // "/", "/home" and "/var" would blind Aegis to most of the machine.
+            if text.split('/').filter(|part| !part.is_empty()).count() < 2 {
+                return Err(RulesError::Invalid(
+                    "an exempt folder must be at least two levels deep, such as /home/me/build",
+                ));
+            }
+        }
         Ok(())
+    }
+
+    /// True when every path the event touches is inside an exempt folder.
+    /// Network events are never exempt this way.
+    pub fn folder_exempt(&self, kind: &EventKind) -> bool {
+        if self.exempt_folders.is_empty() {
+            return false;
+        }
+        let covered = |path: &Path| {
+            let path = unix_text(path);
+            self.exempt_folders
+                .iter()
+                .any(|f| inside(&unix_text(f), &path))
+        };
+        match kind {
+            EventKind::FileWrite { path, .. } | EventKind::FileDelete { path } => covered(path),
+            EventKind::FileRename { from, to } => covered(from) && covered(to),
+            EventKind::NetConnect { .. } => false,
+        }
     }
 
     pub fn tier_for(&self, score: f64) -> ThreatTier {
@@ -257,6 +312,30 @@ mod tests {
             "a".repeat(64)
         );
         assert_eq!(Rules::from_toml(&ok).unwrap().exempt.len(), 1);
+    }
+
+    #[test]
+    fn exempt_folders_match_whole_names_and_refuse_broad_ones() {
+        let rules = Rules::from_toml("exempt_folders = [\"/srv/build\"]").unwrap();
+        let write = |p: &str| EventKind::FileWrite {
+            path: p.into(),
+            entropy: 8.0,
+            bytes: 1,
+            magic_mismatch: false,
+        };
+        assert!(rules.folder_exempt(&write("/srv/build/out/a.o")));
+        assert!(!rules.folder_exempt(&write("/srv/build-secrets/a.o")));
+        assert!(!rules.folder_exempt(&write("/srv/other/a.o")));
+        // A rename out of the folder is still watched.
+        let out = EventKind::FileRename {
+            from: "/srv/build/a".into(),
+            to: "/home/me/a.locked".into(),
+        };
+        assert!(!rules.folder_exempt(&out));
+        for bad in ["/", "/home", "relative/dir", "/srv/build/../etc"] {
+            let toml = format!("exempt_folders = [\"{bad}\"]");
+            assert!(Rules::from_toml(&toml).is_err(), "{bad}");
+        }
     }
 
     #[test]

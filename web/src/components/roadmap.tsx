@@ -54,14 +54,14 @@ const milestones: Milestone[] = [
     tag: "Next",
     date: "0.5.0",
     title: "Quiet watching",
-    points: ["Week-long runs on real machines, then fixes", "Opt-in telemetry (built): off by default, counters only", "Risky command lines on Linux (built)"],
+    points: ["Week-long runs on real machines, then fixes", "Opt-in telemetry (built): off by default, counters only", "Risky command lines on Linux (built)", "Fleet web page (built)"],
   },
   {
     stage: "upcoming",
     tag: "Then",
     date: "After that",
     title: "Proven and deeper",
-    points: ["Tests against realistic attacks", "eBPF sensors, copy-on-write snapshots", "TPM sealing tried on real hardware", "TLS fingerprints, a fleet web page"],
+    points: ["Tests against realistic attacks", "eBPF sensors, copy-on-write snapshots", "TPM sealing tried on real hardware", "TLS fingerprints, built-in OIDC sign-in"],
   },
   {
     stage: "upcoming",

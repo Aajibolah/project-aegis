@@ -1,0 +1,84 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Aegis fleet</title>
+<link rel="stylesheet" href="/ui/app.css">
+</head>
+<body>
+<header>
+  <h1>Aegis fleet</h1>
+  <span id="who" class="muted"></span>
+  <button id="signout" hidden>Sign out</button>
+</header>
+
+<main>
+  <section id="login" hidden>
+    <h2>Sign in</h2>
+    <p class="muted">Paste a viewer or admin token from <code>aegisd fleet init</code>. It is kept in this tab only and is gone when you close it.</p>
+    <form id="login-form">
+      <input id="token" type="password" autocomplete="off" placeholder="token" aria-label="Fleet token" required>
+      <button type="submit">Sign in</button>
+    </form>
+    <p id="login-error" class="bad" role="alert"></p>
+  </section>
+
+  <div id="app" hidden>
+    <section class="cards" aria-label="Summary">
+      <div class="card"><span id="n-machines" class="big">0</span><span>machines</span></div>
+      <div class="card"><span id="n-online" class="big">0</span><span>online</span></div>
+      <div class="card"><span id="n-quiet" class="big">0</span><span>quiet for a while</span></div>
+      <div class="card"><span id="n-alerts" class="big">0</span><span>alerts in the last day</span></div>
+    </section>
+
+    <section>
+      <h2>Machines</h2>
+      <div class="scroll">
+        <table>
+          <thead><tr><th>Name</th><th>State</th><th>Last seen</th><th>Version</th><th>Policy</th><th>Alerts</th></tr></thead>
+          <tbody id="machines"></tbody>
+        </table>
+      </div>
+      <p id="no-machines" class="muted" hidden>No machine has checked in yet.</p>
+    </section>
+
+    <section>
+      <h2>Alerts</h2>
+      <div class="filters">
+        <label>Machine <select id="f-machine"><option value="">all</option></select></label>
+        <label>Lowest level
+          <select id="f-tier">
+            <option value="0">everything</option>
+            <option value="1">alert</option>
+            <option value="2">network block</option>
+            <option value="3">suspend</option>
+          </select>
+        </label>
+        <label>Search <input id="f-text" type="search" placeholder="program or text"></label>
+      </div>
+      <div class="scroll">
+        <table>
+          <thead><tr><th>When</th><th>Machine</th><th>Level</th><th>What</th><th>Program</th><th>Details</th></tr></thead>
+          <tbody id="notices"></tbody>
+        </table>
+      </div>
+      <p id="no-notices" class="muted" hidden>Nothing to show.</p>
+    </section>
+
+    <section>
+      <h2>Signed policy</h2>
+      <p id="policy" class="muted"></p>
+      <div id="publish" hidden>
+        <p class="muted">Sign a rules file on your own computer with <code>aegisd policy-sign</code>, then choose the resulting <code>policy.json</code>. The server checks the signature and that the version is higher.</p>
+        <input id="policy-file" type="file" accept=".json,application/json" aria-label="Signed policy file">
+        <button id="policy-send">Publish</button>
+        <p id="policy-msg" role="status"></p>
+      </div>
+    </section>
+  </div>
+  <p id="error" class="bad" role="alert"></p>
+</main>
+<script src="/ui/app.js"></script>
+</body>
+</html>

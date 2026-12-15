@@ -298,6 +298,56 @@ async fn notice(
     StatusCode::NO_CONTENT.into_response()
 }
 
+async fn whoami(Extension(who): Extension<Who>) -> Response {
+    Json(json!({ "name": who.name, "role": who.role })).into_response()
+}
+
+const UI_HTML: &str = include_str!("fleet_ui/index.html");
+const UI_JS: &str = include_str!("fleet_ui/app.js");
+const UI_CSS: &str = include_str!("fleet_ui/app.css");
+
+/// The page and its two files. They hold no data, so they need no sign-in; the
+/// data calls the page makes do. Everything comes from this server, and the
+/// policy forbids anything else (no inline script, no outside requests), so
+/// alert text from a machine cannot run as code in a viewer's browser.
+fn ui(kind: &'static str, body: &'static str) -> Response {
+    (
+        [
+            (header::CONTENT_TYPE, kind),
+            (header::CACHE_CONTROL, "no-store"),
+            (header::X_CONTENT_TYPE_OPTIONS, "nosniff"),
+            (header::REFERRER_POLICY, "no-referrer"),
+            (header::X_FRAME_OPTIONS, "DENY"),
+            (
+                header::CONTENT_SECURITY_POLICY,
+                "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
+            ),
+        ],
+        body,
+    )
+        .into_response()
+}
+
+fn ui_router() -> Router {
+    Router::new()
+        .route(
+            "/",
+            get(|| async { ui("text/html; charset=utf-8", UI_HTML) }),
+        )
+        .route(
+            "/ui",
+            get(|| async { ui("text/html; charset=utf-8", UI_HTML) }),
+        )
+        .route(
+            "/ui/app.js",
+            get(|| async { ui("text/javascript; charset=utf-8", UI_JS) }),
+        )
+        .route(
+            "/ui/app.css",
+            get(|| async { ui("text/css; charset=utf-8", UI_CSS) }),
+        )
+}
+
 async fn machines(State(app): State<App>, Extension(who): Extension<Who>) -> Response {
     if let Err(r) = need(&who, &[Role::Viewer, Role::Admin]) {
         return r;
@@ -376,11 +426,13 @@ pub fn router(app: App) -> Router {
     Router::new()
         .route("/fleet/heartbeat", post(heartbeat))
         .route("/fleet/notice", post(notice))
+        .route("/fleet/whoami", get(whoami))
         .route("/fleet/machines", get(machines))
         .route("/fleet/notices", get(notices))
         .route("/fleet/policy", get(get_policy).put(put_policy))
         .layer(middleware::from_fn_with_state(app.clone(), authenticate))
         .with_state(app)
+        .merge(ui_router())
 }
 
 /// Runs the server until interrupted.
@@ -607,6 +659,43 @@ role = "viewer"
         )
         .await;
         assert!(all.contains("\"machine\":\"web-1\""));
+    }
+
+    #[tokio::test]
+    async fn the_web_page_is_public_and_locked_down_but_data_is_not() {
+        let (app, _, _dir) = fleet();
+        for path in ["/", "/ui", "/ui/app.js", "/ui/app.css"] {
+            let (status, body) = call(&app, "GET", path, None, None, REMOTE, String::new()).await;
+            assert_eq!(status, StatusCode::OK, "{path}");
+            assert!(!body.is_empty());
+        }
+        // No inline script or outside file in the page, and nothing set as HTML in the script.
+        let (_, page) = call(&app, "GET", "/", None, None, REMOTE, String::new()).await;
+        assert!(
+            !page.contains("<script>") && !page.contains("http://") && !page.contains("https://")
+        );
+        let (_, js) = call(&app, "GET", "/ui/app.js", None, None, REMOTE, String::new()).await;
+        assert!(
+            !js.contains("innerHTML")
+                && !js.contains("insertAdjacentHTML")
+                && !js.contains("eval(")
+        );
+        for path in ["/fleet/machines", "/fleet/notices", "/fleet/whoami"] {
+            let (status, _) = call(&app, "GET", path, None, None, REMOTE, String::new()).await;
+            assert_eq!(status, StatusCode::UNAUTHORIZED, "{path}");
+        }
+        let (status, who) = call(
+            &app,
+            "GET",
+            "/fleet/whoami",
+            Some("viewer-secret-viewer-secret"),
+            None,
+            REMOTE,
+            String::new(),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK);
+        assert!(who.contains("viewer"));
     }
 
     #[tokio::test]

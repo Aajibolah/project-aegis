@@ -36,6 +36,16 @@ aegisd fleet publish --url https://fleet.example.com --token ADMIN_TOKEN --polic
 
 Agents fetch it within a minute, verify it, check the rules are valid, and apply them. The machine's own `[notify]` section is kept, so a policy can never redirect where a machine reports. The policy in force is saved as `applied-policy.json` and re-checked at every start. Without a fleet server, copy `policy.json` there yourself.
 
+## The web page
+
+Open the server's address in a browser (`https://fleet.example.com/`). Sign in with a viewer or admin token, or let your SSO proxy do it. You see every machine and whether it is online, quiet or slow to check in, the policy version each runs, and a filterable list of alerts. An admin can also choose a `policy.json` and publish it; the server still checks the signature and that the version rises.
+
+![The fleet page showing three machines and their alerts](/dashboard/17-fleet-page.png)
+
+- The token stays in that browser tab only and is gone when the tab closes.
+- The page is read-only apart from publishing. It cannot release an incident; that still needs a signed token on the machine itself.
+- Alert text comes from the machines, so the page only ever shows it as plain text, and the server tells the browser to run nothing but its own two files.
+
 ## Roles and sign-in
 
 | Role | Can do |
@@ -52,7 +62,6 @@ aegisd fleet status --url https://fleet.example.com --token VIEWER_TOKEN
 
 ## What the fleet server does not have
 
-- **No web page yet.** It has a JSON API and the `fleet status` command. A fleet dashboard is still to be built.
 - **No built-in SSO** (OIDC or SAML). It relies on your proxy.
 - **No remote unlock.** Releasing an incident still needs a signed token on that machine, on purpose.
 - It keeps the last 5000 alerts in memory; the tamper-evident audit log in its state folder is the permanent record.

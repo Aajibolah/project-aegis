@@ -25,7 +25,7 @@ What Aegis does today, what is being worked on, and what is waiting on something
 - True copy-on-write snapshots; btrfs, ZFS and LVM snapshots before containment.
 - TPM sealing tried on real hardware, including the recovery key.
 - TLS connection fingerprints (JA3/JA4).
-- A fleet web page and built-in OIDC sign-in.
+- Built-in OIDC sign-in for the fleet server (a proxy does it today).
 
 ## Needs outside help
 

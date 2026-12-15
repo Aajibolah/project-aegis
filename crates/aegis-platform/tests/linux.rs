@@ -318,3 +318,87 @@ fn refuses_itself_and_stale_identities() {
         .contain(key(victim.0.id()), ThreatTier::Alert)
         .is_err());
 }
+
+/// A child that overwrites a file each time it is told to, and says whether
+/// the system allowed it.
+fn writer(
+    path: &str,
+) -> (
+    Guard,
+    std::process::ChildStdin,
+    BufReader<std::process::ChildStdout>,
+) {
+    let mut child = python(
+        "import sys\nfor _ in sys.stdin:\n  try:\n    f=open(sys.argv[1],'r+b'); f.write(b'GARBAGE!'); f.close(); print('wrote',flush=True)\n  except PermissionError:\n    print('denied',flush=True)",
+        &[path],
+    );
+    let input = child.0.stdin.take().unwrap();
+    let output = BufReader::new(child.0.stdout.take().unwrap());
+    (child, input, output)
+}
+
+fn attempt(
+    input: &mut std::process::ChildStdin,
+    output: &mut BufReader<std::process::ChildStdout>,
+) -> String {
+    writeln!(input, "go").unwrap();
+    let mut line = String::new();
+    output.read_line(&mut line).unwrap();
+    line.trim().to_string()
+}
+
+#[test]
+#[ignore = "needs root"]
+fn the_inline_guard_copies_then_refuses() {
+    use aegis_platform::{
+        guard::{GuardMode, GuardTable},
+        start_guard,
+        vault::{owner, Vault},
+    };
+    use std::sync::Mutex;
+
+    let work = tempfile::tempdir_in("/tmp").unwrap();
+    let file = work.path().join("report.txt");
+    std::fs::write(&file, b"original contents").unwrap();
+    let vault_dir = tempfile::tempdir().unwrap();
+    let vault = Arc::new(Mutex::new(
+        Vault::open(&vault_dir.path().join("v"), 1 << 20, 1 << 24).unwrap(),
+    ));
+    let table = GuardTable::default();
+    start_guard(
+        &[work.path().to_path_buf()],
+        table.clone(),
+        Some(vault.clone()),
+    )
+    .expect("fanotify permission events");
+
+    let (child, mut input, mut output) = writer(file.to_str().unwrap());
+    let target = key(child.0.id());
+
+    // Not in the table: nothing is held up or refused.
+    assert_eq!(attempt(&mut input, &mut output), "wrote");
+    std::fs::write(&file, b"original contents").unwrap();
+
+    // Suspicious: the open is allowed, but only after a copy is taken.
+    table.set(target, GuardMode::Vault);
+    assert_eq!(attempt(&mut input, &mut output), "wrote");
+    let entries = vault.lock().unwrap().entries(&owner(&target)).unwrap();
+    assert_eq!(entries.len(), 1, "{entries:?}");
+    let stored = vault_dir
+        .path()
+        .join("v")
+        .join(owner(&target))
+        .join(&entries[0].stored);
+    assert_eq!(std::fs::read(stored).unwrap(), b"original contents");
+    assert_eq!(std::fs::read(&file).unwrap(), b"GARBAGE! contents");
+
+    // Suspended: the open itself is refused, so the file is not touched.
+    std::fs::write(&file, b"restored by hand").unwrap();
+    table.set(target, GuardMode::Deny);
+    assert_eq!(attempt(&mut input, &mut output), "denied");
+    assert_eq!(std::fs::read(&file).unwrap(), b"restored by hand");
+
+    // Cleared: back to normal.
+    table.clear(target);
+    assert_eq!(attempt(&mut input, &mut output), "wrote");
+}

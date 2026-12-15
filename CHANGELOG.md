@@ -1,5 +1,11 @@
 # Changelog
 
+## 2026-12-15 WCAST: inline guard, vault and signed state
+
+- **Inline guard** (`aegisd daemon --enforce --guard --watch DIR`, Linux, root). A second fanotify group with permission events is asked before each file open under the watched folders. A process Aegis has flagged is copied from at its first anomalous event and refused once suspended, so the write is stopped rather than reacted to. Programs that are not flagged are answered at once; the daemon's own opens are always allowed; a copy that takes over two seconds is abandoned and the open let through; and if the daemon dies the kernel allows what is waiting. It costs a short wait on every open in the watched folders, so it is opt-in. It is not eBPF; `docs/EBPF.md` still describes that as future work.
+- **Vault.** The copies live in `/var/lib/aegis/vault`, one folder per flagged program, once per file, with a 256 MiB per file limit, a 2 GiB budget and a 7 day retention (all in the rules file). `aegisd vault list`, `vault restore --incident-id ID [--to DIR]` and `vault purge` put back what a program damaged. Files the program changed before its first flagged event are not covered.
+- **Signed saved state.** The baseline and the program approvals are saved with an HMAC-SHA256 checksum. If one fails the check at startup it is discarded and an "integrity" incident is opened until an operator acknowledges it with a signed token. The key comes from a systemd credential named `baseline.key` when there is one (seal it to the TPM with `packaging/aegisd-tpm.conf`), otherwise a root-only file in the state folder. Files from 0.2.x without a checksum are accepted once and signed.
+
 ## 2026-12-15 WCAST: version 0.2.1
 
 - Added `exempt_folders` to the rules: file activity inside narrow folders (at least two levels deep, whole names only) is ignored. A rename out of such a folder is still watched.

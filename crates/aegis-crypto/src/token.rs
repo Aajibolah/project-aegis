@@ -6,6 +6,8 @@ use ed25519_dalek::{Signature, Signer, SigningKey, VerifyingKey};
 use rand::{rngs::OsRng, RngCore};
 use serde::{Deserialize, Serialize};
 
+use crate::sshsig::{self, SshKey};
+
 /// Longest lifetime a token may claim.
 pub const MAX_LIFETIME_SECS: u64 = 3600;
 const CLOCK_SKEW_SECS: u64 = 120;
@@ -30,6 +32,8 @@ pub enum TokenError {
     BadLifetime,
     #[error("token has already been used")]
     Replayed,
+    #[error("SSH signature refused: {0}")]
+    Ssh(sshsig::SshError),
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -103,8 +107,58 @@ impl UnlockToken {
         machine_id: &str,
         now: u64,
     ) -> Result<UnlockRequest, TokenError> {
-        self.check(CONTEXT, key, machine_id, now)
+        self.check(CONTEXT, key, &[], machine_id, now)
     }
+
+    /// Like `verify`, but a signature from one of the SSH keys (including a
+    /// hardware key) is accepted too.
+    pub fn verify_with(
+        &self,
+        key: &VerifyingKey,
+        ssh: &[SshKey],
+        machine_id: &str,
+        now: u64,
+    ) -> Result<UnlockRequest, TokenError> {
+        self.check(CONTEXT, key, ssh, machine_id, now)
+    }
+
+    /// The same, for a token made with `issue_exempt`.
+    pub fn verify_exempt_with(
+        &self,
+        key: &VerifyingKey,
+        ssh: &[SshKey],
+        machine_id: &str,
+        now: u64,
+    ) -> Result<UnlockRequest, TokenError> {
+        self.check(EXEMPT_CONTEXT, key, ssh, machine_id, now)
+    }
+
+    /// A fresh request to be signed elsewhere, such as by `ssh-keygen -Y sign`
+    /// with a hardware key. Returns the payload text to sign.
+    pub fn new_payload(incident_id: &str, machine_id: &str, now: u64, lifetime: u64) -> String {
+        let mut nonce = [0u8; 16];
+        OsRng.fill_bytes(&mut nonce);
+        serde_json::to_string(&UnlockRequest {
+            incident_id: incident_id.into(),
+            machine_id: machine_id.into(),
+            issued_at: now,
+            expires_at: now + lifetime.min(MAX_LIFETIME_SECS),
+            nonce: hex::encode(nonce),
+        })
+        .expect("plain struct serializes")
+    }
+
+    /// Wraps a payload and an armored SSH signature of it as a token.
+    pub fn from_ssh(payload: String, armored_signature: String) -> Self {
+        Self {
+            payload,
+            signature: armored_signature,
+        }
+    }
+
+    /// The SSH namespaces the two purposes must be signed under.
+    pub const NS_UNLOCK: &'static str = "aegis-unlock-v1";
+    pub const NS_EXEMPT: &'static str = "aegis-exempt-v1";
 
     /// Like `verify`, for a token made with `issue_exempt`.
     pub fn verify_exempt(
@@ -113,23 +167,34 @@ impl UnlockToken {
         machine_id: &str,
         now: u64,
     ) -> Result<UnlockRequest, TokenError> {
-        self.check(EXEMPT_CONTEXT, key, machine_id, now)
+        self.check(EXEMPT_CONTEXT, key, &[], machine_id, now)
     }
 
     fn check(
         &self,
         context: &[u8],
         key: &VerifyingKey,
+        ssh: &[SshKey],
         machine_id: &str,
         now: u64,
     ) -> Result<UnlockRequest, TokenError> {
-        let mut bytes = [0u8; 64];
-        hex::decode_to_slice(&self.signature, &mut bytes).map_err(|_| TokenError::Malformed)?;
-        key.verify_strict(
-            &message(context, &self.payload),
-            &Signature::from_bytes(&bytes),
-        )
-        .map_err(|_| TokenError::BadSignature)?;
+        if sshsig::is_ssh_signature(&self.signature) {
+            let namespace = if context == EXEMPT_CONTEXT {
+                Self::NS_EXEMPT
+            } else {
+                Self::NS_UNLOCK
+            };
+            sshsig::verify(ssh, namespace, self.payload.as_bytes(), &self.signature)
+                .map_err(TokenError::Ssh)?;
+        } else {
+            let mut bytes = [0u8; 64];
+            hex::decode_to_slice(&self.signature, &mut bytes).map_err(|_| TokenError::Malformed)?;
+            key.verify_strict(
+                &message(context, &self.payload),
+                &Signature::from_bytes(&bytes),
+            )
+            .map_err(|_| TokenError::BadSignature)?;
+        }
         let r: UnlockRequest =
             serde_json::from_str(&self.payload).map_err(|_| TokenError::Malformed)?;
         if r.machine_id != machine_id {

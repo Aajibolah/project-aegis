@@ -18,6 +18,7 @@ pub const LINEAGE: &str = "suspicious_parent";
 pub const BACKUP: &str = "backup_tampering";
 pub const PERSISTENCE: &str = "persistence_change";
 pub const EGRESS: &str = "egress_violation";
+pub const SECOND_OPINION: &str = "second_opinion";
 
 /// Places where a program makes itself permanent, matched by prefix.
 const PERSISTENCE_PREFIXES: &[&str] = &[

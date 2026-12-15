@@ -21,6 +21,7 @@ clap = { version = "4", features = ["derive", "env"] }
 ureq = { version = "2", default-features = false, features = ["json"] }
 rand.workspace = true
 hex.workspace = true
+tempfile.workspace = true
 
 [[bin]]
 name = "aegisd"

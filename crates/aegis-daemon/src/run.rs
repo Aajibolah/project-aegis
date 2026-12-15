@@ -31,6 +31,33 @@ use crate::{
     state::{Signed, StateDir},
 };
 
+/// SSH public keys (a YubiKey's `id_ed25519_sk.pub`, for example) allowed to
+/// sign unlock and approval tokens, one per line in `operator.ssh.pub`.
+fn load_ssh_keys(state: &StateDir) -> Result<Vec<aegis_crypto::SshKey>> {
+    match std::fs::read_to_string(state.file("operator.ssh.pub")) {
+        Ok(text) => aegis_crypto::SshKey::parse_file(&text)
+            .map_err(|e| anyhow::anyhow!("operator.ssh.pub is not valid: {e}")),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Vec::new()),
+        Err(e) => Err(e.into()),
+    }
+}
+
+/// The second-opinion forest built by `aegis-bench train`.
+const DEFAULT_FOREST: &str = include_str!("../../../model/second-opinion.json");
+
+/// A `second-opinion.json` in the state folder replaces the built-in one.
+fn load_forest(state: &StateDir) -> Option<aegis_ml::forest::Forest> {
+    let text = std::fs::read_to_string(state.file("second-opinion.json"))
+        .unwrap_or_else(|_| DEFAULT_FOREST.to_string());
+    match serde_json::from_str::<aegis_ml::forest::Forest>(&text) {
+        Ok(f) if f.columns() == 6 => Some(f),
+        _ => {
+            tracing::warn!("the second-opinion model is unusable; running without it");
+            None
+        }
+    }
+}
+
 const INCIDENTS: &str = "incidents.json";
 const NONCES: &str = "nonces.json";
 const APPROVALS: &str = "approvals.json";
@@ -391,6 +418,7 @@ pub async fn run(options: Options) -> Result<()> {
         tier1_blocks_network,
         machine_id: state.read_text("machine.id")?,
         operator_key: OperatorKeys::load_public(&state.file("operator.pub"))?,
+        ssh_keys: load_ssh_keys(&state)?,
         verify_exemptions: !simulate,
     };
     // In dry run and simulation nothing on the system may change.
@@ -428,6 +456,11 @@ pub async fn run(options: Options) -> Result<()> {
         }
         for note in alerts {
             engine.integrity_alert(note);
+        }
+    }
+    if engine.rules().second_opinion {
+        if let Some(f) = load_forest(&state) {
+            engine.set_forest(f);
         }
     }
     if simulate {

@@ -46,6 +46,17 @@ struct Server {
 }
 
 #[derive(Subcommand)]
+enum SshKeyAction {
+    /// Allow an SSH public key (a `.pub` file) to sign unlock and approval tokens.
+    Add {
+        #[arg(long)]
+        pub_file: PathBuf,
+    },
+    /// List the allowed SSH keys.
+    List,
+}
+
+#[derive(Subcommand)]
 enum AuditAction {
     /// Check the whole chain. Exit code 1 if anything was changed.
     Verify {
@@ -152,6 +163,11 @@ enum Command {
         #[arg(long, default_value = DEFAULT_LISTEN)]
         listen: SocketAddr,
     },
+    /// SSH keys, including hardware keys, that may sign tokens.
+    SshKey {
+        #[command(subcommand)]
+        action: SshKeyAction,
+    },
     /// The tamper-evident log of incidents and operator actions.
     Audit {
         #[command(subcommand)]
@@ -185,8 +201,12 @@ enum Command {
     /// Create a signed unlock token (run where the operator key is kept).
     SignUnlock {
         /// The operator.key file.
+        #[arg(long, conflicts_with = "ssh_key", required_unless_present = "ssh_key")]
+        key: Option<PathBuf>,
+        /// Sign with an SSH key instead, such as a YubiKey (`id_ed25519_sk`).
+        /// Needs `aegisd ssh-key add` on the protected machine first.
         #[arg(long)]
-        key: PathBuf,
+        ssh_key: Option<PathBuf>,
         #[arg(long)]
         incident_id: String,
         /// Machine id of the protected host, shown by `aegisd status`.
@@ -200,8 +220,12 @@ enum Command {
     /// safe, so it is no longer watched (run where the operator key is kept).
     SignExempt {
         /// The operator.key file.
+        #[arg(long, conflicts_with = "ssh_key", required_unless_present = "ssh_key")]
+        key: Option<PathBuf>,
+        /// Sign with an SSH key instead, such as a YubiKey (`id_ed25519_sk`).
+        /// Needs `aegisd ssh-key add` on the protected machine first.
         #[arg(long)]
-        key: PathBuf,
+        ssh_key: Option<PathBuf>,
         #[arg(long)]
         incident_id: String,
         /// Machine id of the protected host, shown by `aegisd status`.
@@ -296,6 +320,73 @@ fn read_token(path: &Path) -> Result<UnlockToken> {
     let text =
         fs::read_to_string(path).with_context(|| format!("cannot read {}", path.display()))?;
     serde_json::from_str(&text).context("not an Aegis unlock token")
+}
+
+/// Signs a fresh request with `ssh-keygen -Y sign`, which asks a hardware key
+/// for its touch. The private key never reaches this program.
+fn ssh_token(
+    key: &Path,
+    namespace: &str,
+    incident: &str,
+    machine: &str,
+    ttl: u64,
+) -> Result<UnlockToken> {
+    let payload = UnlockToken::new_payload(incident, machine, unix_secs(), ttl);
+    let dir = tempfile::tempdir()?;
+    let file = dir.path().join("payload");
+    fs::write(&file, &payload)?;
+    eprintln!(
+        "Signing with {} (touch the key if it blinks)...",
+        key.display()
+    );
+    let status = std::process::Command::new("ssh-keygen")
+        .args(["-Y", "sign", "-n", namespace, "-f"])
+        .arg(key)
+        .arg(&file)
+        .status()
+        .context("cannot run ssh-keygen; is OpenSSH installed?")?;
+    if !status.success() {
+        bail!("ssh-keygen did not sign");
+    }
+    let signature = fs::read_to_string(dir.path().join("payload.sig"))?;
+    Ok(UnlockToken::from_ssh(payload, signature))
+}
+
+fn ssh_key(state: &StateDir, action: SshKeyAction) -> Result<()> {
+    use aegis_crypto::SshKey;
+    let path = state.file("operator.ssh.pub");
+    match action {
+        SshKeyAction::Add { pub_file } => {
+            let text = fs::read_to_string(&pub_file)
+                .with_context(|| format!("cannot read {}", pub_file.display()))?;
+            let keys = SshKey::parse_file(&text).map_err(|e| anyhow::anyhow!("{e}"))?;
+            if keys.is_empty() {
+                bail!("no key found in {}", pub_file.display());
+            }
+            let mut all = fs::read_to_string(&path).unwrap_or_default();
+            for line in text
+                .lines()
+                .filter(|l| !l.trim().is_empty() && !l.starts_with('#'))
+            {
+                if !all.lines().any(|l| l.trim() == line.trim()) {
+                    all.push_str(line.trim());
+                    all.push('\n');
+                }
+            }
+            fs::write(&path, all)?;
+            println!(
+                "Allowed {} key(s). Restart aegisd to load them.",
+                keys.len()
+            );
+        }
+        SshKeyAction::List => {
+            let text = fs::read_to_string(&path).unwrap_or_default();
+            for k in SshKey::parse_file(&text).map_err(|e| anyhow::anyhow!("{e}"))? {
+                println!("{}", k.comment);
+            }
+        }
+    }
+    Ok(())
 }
 
 fn audit(state: &StateDir, action: AuditAction) -> Result<()> {
@@ -423,6 +514,7 @@ fn replay(file: &Path, rules: Rules, seed: u64) -> Result<()> {
         tier1_blocks_network: false,
         machine_id: "replay".into(),
         operator_key: OperatorKeys::generate().signing.verifying_key(),
+        ssh_keys: Vec::new(),
         verify_exemptions: false,
     };
     let mut engine = Engine::new(config, Detector::new(seed), Arc::new(SimulatedResponder));
@@ -601,31 +693,49 @@ async fn main() -> Result<()> {
         ),
         Command::SignUnlock {
             key,
+            ssh_key,
             incident_id,
             machine_id,
             ttl,
         } => {
-            let keys = OperatorKeys::load(&key)?;
-            let token =
-                UnlockToken::issue(&keys.signing, &incident_id, &machine_id, unix_secs(), ttl);
+            let token = match (key, ssh_key) {
+                (_, Some(ssh)) => {
+                    ssh_token(&ssh, UnlockToken::NS_UNLOCK, &incident_id, &machine_id, ttl)?
+                }
+                (Some(key), None) => {
+                    let keys = OperatorKeys::load(&key)?;
+                    UnlockToken::issue(&keys.signing, &incident_id, &machine_id, unix_secs(), ttl)
+                }
+                (None, None) => unreachable!("the argument parser requires one"),
+            };
             println!("{}", serde_json::to_string(&token)?);
         }
         Command::SignExempt {
             key,
+            ssh_key,
             incident_id,
             machine_id,
             ttl,
         } => {
-            let keys = OperatorKeys::load(&key)?;
-            let token = UnlockToken::issue_exempt(
-                &keys.signing,
-                &incident_id,
-                &machine_id,
-                unix_secs(),
-                ttl,
-            );
+            let token = match (key, ssh_key) {
+                (_, Some(ssh)) => {
+                    ssh_token(&ssh, UnlockToken::NS_EXEMPT, &incident_id, &machine_id, ttl)?
+                }
+                (Some(key), None) => {
+                    let keys = OperatorKeys::load(&key)?;
+                    UnlockToken::issue_exempt(
+                        &keys.signing,
+                        &incident_id,
+                        &machine_id,
+                        unix_secs(),
+                        ttl,
+                    )
+                }
+                (None, None) => unreachable!("the argument parser requires one"),
+            };
             println!("{}", serde_json::to_string(&token)?);
         }
+        Command::SshKey { action } => ssh_key(&state, action)?,
         Command::VerifyToken { token } => {
             let public = OperatorKeys::load_public(&state.file("operator.pub"))?;
             let request = read_token(&token)?.verify(

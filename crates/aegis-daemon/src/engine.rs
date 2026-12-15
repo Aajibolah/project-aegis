@@ -187,6 +187,8 @@ pub struct EngineConfig {
     pub tier1_blocks_network: bool,
     pub machine_id: String,
     pub operator_key: VerifyingKey,
+    /// SSH keys (including hardware keys) that may also sign tokens.
+    pub ssh_keys: Vec<aegis_crypto::SshKey>,
     /// Check that exempt binaries are root owned and match their hash. Off
     /// only in tests and the simulator, whose paths are not real files.
     pub verify_exemptions: bool,
@@ -207,6 +209,8 @@ pub struct Engine {
     exemptions: Exemptions,
     /// Bait files; touching one suspends the program at once.
     decoys: Option<Decoys>,
+    /// A trained second opinion beside the anomaly detector.
+    forest: Option<aegis_ml::forest::Forest>,
     /// Things worth telling people about, taken by the engine loop.
     notices: Vec<Notice>,
     dns: TunnelTracker,
@@ -229,6 +233,18 @@ fn push_log(incident: &mut Incident, line: String) {
         let extra = incident.log.len() - INCIDENT_LOG;
         incident.log.drain(..extra);
     }
+}
+
+/// How sure the forest must be before it adds an alert.
+const SECOND_OPINION_AT: f64 = 0.9;
+
+/// What the forest sees: the four feature values, then whether the activity
+/// is risky, then whether it is network (1) or file (0) activity.
+pub fn second_opinion_input(v: &aegis_core::features::FeatureVector) -> Vec<f64> {
+    let mut x = v.values.to_vec();
+    x.push(f64::from(u8::from(v.risky)));
+    x.push(f64::from(u8::from(v.model == Model::Network)));
+    x
 }
 
 fn tier_number(tier: ThreatTier) -> u8 {
@@ -270,6 +286,7 @@ impl Engine {
             records: VecDeque::new(),
             exemptions,
             decoys: None,
+            forest: None,
             notices: Vec::new(),
             dns: TunnelTracker::new(60_000, rules_burst),
             dns_odd: VecDeque::new(),
@@ -329,6 +346,12 @@ impl Engine {
     /// Connects the decoy files. Touching one suspends the program at once.
     pub fn set_decoys(&mut self, decoys: Decoys) {
         self.decoys = Some(decoys);
+    }
+
+    /// Adds a trained second opinion. It can only raise a risky event to an
+    /// alert; it never lowers a score and never contains anything alone.
+    pub fn set_forest(&mut self, forest: aegis_ml::forest::Forest) {
+        self.forest = Some(forest);
     }
 
     pub fn decoys(&self) -> Option<&Decoys> {
@@ -425,6 +448,14 @@ impl Engine {
                 .iter()
                 .any(|p| d.is_decoy(p))
         });
+        if let Some(forest) = &self.forest {
+            let x = second_opinion_input(&vector);
+            if vector.risky && forest.probability(&x) >= SECOND_OPINION_AT {
+                tracked.signals.insert(signals::SECOND_OPINION);
+                tracked.timed_floor = tracked.timed_floor.max(rules.tier1_at + 0.05);
+                tracked.timed_until = tracked.timed_until.max(event.timestamp_ms + 30_000);
+            }
+        }
         let signs = signals::path_signs(rules, &event.kind, &event.binary);
         let soft = rules.tier1_at + 0.05;
         if tracked.lineage {
@@ -813,7 +844,12 @@ impl Engine {
 
     /// Releases an incident on the strength of a signed token.
     pub fn unlock(&mut self, token: &UnlockToken, now: u64) -> Result<Incident, UnlockError> {
-        let request = token.verify(&self.config.operator_key, &self.config.machine_id, now)?;
+        let request = token.verify_with(
+            &self.config.operator_key,
+            &self.config.ssh_keys,
+            &self.config.machine_id,
+            now,
+        )?;
         self.incidents
             .get(&request.incident_id)
             .filter(|i| i.is_open())
@@ -888,8 +924,12 @@ impl Engine {
     /// incident from the same program is released, and its events are ignored
     /// from now on.
     pub fn approve(&mut self, token: &UnlockToken, now: u64) -> Result<Approval, ApproveFailure> {
-        let request =
-            token.verify_exempt(&self.config.operator_key, &self.config.machine_id, now)?;
+        let request = token.verify_exempt_with(
+            &self.config.operator_key,
+            &self.config.ssh_keys,
+            &self.config.machine_id,
+            now,
+        )?;
         let incident = self
             .incidents
             .get(&request.incident_id)
@@ -1043,6 +1083,7 @@ pub(crate) mod tests {
             tier1_blocks_network: false,
             machine_id: "host".into(),
             operator_key: keys.signing.verifying_key(),
+            ssh_keys: Vec::new(),
             verify_exemptions: false,
         };
         let mut engine = Engine::new(config, Detector::new(seed), spy);
@@ -1323,6 +1364,7 @@ pub(crate) mod tests {
             tier1_blocks_network: false,
             machine_id: "host".into(),
             operator_key: keys.signing.verifying_key(),
+            ssh_keys: Vec::new(),
             verify_exemptions: false,
         };
         let mut engine = Engine::new(config, Detector::new(1), Arc::new(Spy::default()));
@@ -1366,6 +1408,50 @@ pub(crate) mod tests {
         );
     }
 
+    /// A release signed by an SSH key, made by OpenSSH itself. Skipped when
+    /// `ssh-keygen` is missing.
+    #[test]
+    fn an_ssh_key_can_release_an_incident() {
+        use std::process::Command;
+        let dir = tempfile::tempdir().unwrap();
+        let key = dir.path().join("k");
+        let made = Command::new("ssh-keygen")
+            .args(["-q", "-t", "ed25519", "-N", "", "-C", "yubi", "-f"])
+            .arg(&key)
+            .status();
+        if !matches!(made, Ok(s) if s.success()) {
+            return;
+        }
+        let keys = OperatorKeys::generate();
+        let (mut engine, now) = trained(Mode::Enforce, Arc::default(), &keys, 4);
+        engine.config.ssh_keys = aegis_crypto::SshKey::parse_file(
+            &std::fs::read_to_string(dir.path().join("k.pub")).unwrap(),
+        )
+        .unwrap();
+        play(&mut engine, Scenario::Ransomware, now + 1000);
+        let id = engine.incidents()[0].id.clone();
+        let at = crate::unix_secs();
+        let sign = |ns: &str| {
+            let payload = UnlockToken::new_payload(&id, "host", at, 60);
+            let file = dir.path().join("p");
+            std::fs::write(&file, &payload).unwrap();
+            assert!(Command::new("ssh-keygen")
+                .args(["-Y", "sign", "-n", ns, "-f"])
+                .arg(&key)
+                .arg(&file)
+                .status()
+                .unwrap()
+                .success());
+            let sig = std::fs::read_to_string(dir.path().join("p.sig")).unwrap();
+            std::fs::remove_file(dir.path().join("p.sig")).unwrap();
+            UnlockToken::from_ssh(payload, sig)
+        };
+        // Signed for approvals, it cannot release.
+        assert!(engine.unlock(&sign(UnlockToken::NS_EXEMPT), at).is_err());
+        let released = engine.unlock(&sign(UnlockToken::NS_UNLOCK), at).unwrap();
+        assert_eq!(released.status, IncidentStatus::Released);
+    }
+
     #[test]
     fn touching_a_decoy_suspends_at_once() {
         let keys = OperatorKeys::generate();
@@ -1389,6 +1475,7 @@ pub(crate) mod tests {
             tier1_blocks_network: false,
             machine_id: "host".into(),
             operator_key: keys.signing.verifying_key(),
+            ssh_keys: Vec::new(),
             verify_exemptions: false,
         };
         let mut engine = Engine::new(config, Detector::new(1), Arc::new(Spy::default()));

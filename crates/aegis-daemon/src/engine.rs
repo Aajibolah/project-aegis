@@ -2,7 +2,7 @@
 
 use std::{
     collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque},
-    path::PathBuf,
+    path::{Path, PathBuf},
     sync::Arc,
 };
 
@@ -22,6 +22,7 @@ use serde::{Deserialize, Serialize};
 use crate::{
     decoys::Decoys,
     exempt::{ApproveError, Exemptions},
+    notify::Notice,
 };
 
 const EVENT_LOG: usize = 500;
@@ -202,6 +203,8 @@ pub struct Engine {
     exemptions: Exemptions,
     /// Bait files; touching one suspends the program at once.
     decoys: Option<Decoys>,
+    /// Things worth telling people about, taken by the engine loop.
+    notices: Vec<Notice>,
     /// Programs approved from the dashboard, kept across restarts.
     approvals: Vec<Approval>,
     /// Told which processes the inline guard should act on. Only in enforce mode.
@@ -219,6 +222,15 @@ fn push_log(incident: &mut Incident, line: String) {
     if incident.log.len() > INCIDENT_LOG {
         let extra = incident.log.len() - INCIDENT_LOG;
         incident.log.drain(..extra);
+    }
+}
+
+fn tier_number(tier: ThreatTier) -> u8 {
+    match tier {
+        ThreatTier::Clean => 0,
+        ThreatTier::Alert => 1,
+        ThreatTier::NetworkBlock => 2,
+        ThreatTier::Suspend => 3,
     }
 }
 
@@ -251,6 +263,7 @@ impl Engine {
             records: VecDeque::new(),
             exemptions,
             decoys: None,
+            notices: Vec::new(),
             approvals: Vec::new(),
             guard: None,
             prepared: HashSet::new(),
@@ -547,6 +560,10 @@ impl Engine {
         tracing::warn!(pid = key.pid, binary = %event.binary.display(), ?tier, score, "{note}");
         let now = crate::unix_secs();
         let existing = self.open_incident(key).map(|i| i.id.clone());
+        let before = existing
+            .as_ref()
+            .and_then(|id| self.incidents.get(id))
+            .map(|i| i.tier);
         let id = existing.unwrap_or_else(incident_id);
         let incident = self
             .incidents
@@ -571,8 +588,46 @@ impl Engine {
         if incident.status != IncidentStatus::Contained {
             incident.status = status;
         }
-        push_log(incident, note);
+        push_log(incident, note.clone());
+        let (id, bin, shown) = (incident.id.clone(), incident.binary.clone(), incident.score);
         self.dirty = true;
+        // Tell people about a new incident or a higher tier, not every event.
+        if before.is_none_or(|b| tier > b) {
+            let kind = if before.is_none() {
+                "incident"
+            } else {
+                "escalated"
+            };
+            self.notice(kind, &id, tier_number(tier), shown, &bin, note);
+        }
+    }
+
+    fn notice(
+        &mut self,
+        kind: &'static str,
+        id: &str,
+        tier: u8,
+        score: f64,
+        binary: &Path,
+        summary: String,
+    ) {
+        if self.notices.len() < 512 {
+            self.notices.push(Notice {
+                at: crate::unix_secs(),
+                machine: self.config.machine_id.clone(),
+                kind,
+                incident: id.to_string(),
+                tier,
+                score,
+                binary: binary.display().to_string(),
+                summary,
+            });
+        }
+    }
+
+    /// Hands over what should be sent to people and written to the audit log.
+    pub fn take_notices(&mut self) -> Vec<Notice> {
+        std::mem::take(&mut self.notices)
     }
 
     /// Opens, or adds to, an incident saying the sensors were overrun and
@@ -607,8 +662,17 @@ impl Engine {
             }
         };
         incident.updated_at = now;
-        push_log(incident, note);
+        push_log(incident, note.clone());
+        let id = incident.id.clone();
         self.dirty = true;
+        self.notice(
+            "sensor_blind",
+            &id,
+            1,
+            0.0,
+            Path::new("aegis sensors"),
+            note,
+        );
     }
 
     /// Opens an incident saying saved state failed its integrity check. It stays
@@ -617,6 +681,14 @@ impl Engine {
         let now = crate::unix_secs();
         tracing::error!("{note}");
         let id = incident_id();
+        self.notice(
+            "integrity",
+            &id.clone(),
+            1,
+            0.0,
+            Path::new("aegis saved state"),
+            note.clone(),
+        );
         self.incidents.insert(
             id.clone(),
             Incident {
@@ -679,7 +751,16 @@ impl Engine {
             incident.status = IncidentStatus::Released;
             incident.updated_at = now;
             push_log(incident, "acknowledged by signed operator token".into());
-            return Ok(incident.clone());
+            let done = incident.clone();
+            self.notice(
+                "released",
+                id,
+                0,
+                done.score,
+                &done.binary,
+                "acknowledged by signed operator token".into(),
+            );
+            return Ok(done);
         }
         // A failed containment may have been partly applied, so release it too.
         if matches!(status, IncidentStatus::Contained | IncidentStatus::Failed)
@@ -711,7 +792,9 @@ impl Engine {
         incident.status = IncidentStatus::Released;
         incident.updated_at = now;
         push_log(incident, note.into());
-        Ok(incident.clone())
+        let done = incident.clone();
+        self.notice("released", id, 0, done.score, &done.binary, note.into());
+        Ok(done)
     }
 
     /// Approves the program behind an incident as safe, on the strength of a
@@ -1120,6 +1203,23 @@ pub(crate) mod tests {
         let (mut second, _) = trained(Mode::Enforce, Arc::default(), &keys, 9);
         second.restore(first.incidents(), first.nonces.clone());
         assert!(second.handle(events.last().unwrap()).unwrap().fast_path);
+    }
+
+    #[test]
+    fn people_are_told_once_per_tier_and_on_release() {
+        let keys = OperatorKeys::generate();
+        let (mut engine, now) = trained(Mode::Enforce, Arc::default(), &keys, 4);
+        play(&mut engine, Scenario::Ransomware, now + 1000);
+        let notices = engine.take_notices();
+        assert!(!notices.is_empty());
+        assert_eq!(notices[0].kind, "incident");
+        // One per new tier, not one per event.
+        assert!(notices.len() <= 3, "{notices:?}");
+        assert!(engine.take_notices().is_empty());
+        let id = engine.incidents()[0].id.clone();
+        let token = UnlockToken::issue(&keys.signing, &id, "host", now / 1000 + 10, 60);
+        engine.unlock(&token, now / 1000 + 10).unwrap();
+        assert_eq!(engine.take_notices().last().unwrap().kind, "released");
     }
 
     #[test]

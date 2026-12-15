@@ -64,3 +64,14 @@ path = "/usr/local/bin/aegisd"
 # New cron jobs, services and SSH keys written by an untrusted program.
 # persistence_watch = true
 # persistence_trusted = ["/usr/bin/dpkg"]
+
+# Alerts to people (see the "Alerts, audit log and restore" docs page).
+# [notify]
+# webhooks = ["https://hooks.slack.com/services/T000/B000/XXXX"]
+# webhook_style = "slack"          # or "json"
+# syslog = "siem.example.com:514"  # UDP
+# syslog_format = "cef"            # rfc5424, cef or json
+# smtp = "127.0.0.1:25"            # plain SMTP relay
+# email_from = "aegis@myhost"
+# email_to = ["ops@example.com"]
+# min_tier = 1

@@ -39,6 +39,81 @@ impl Exempt {
     }
 }
 
+/// Where alerts are sent besides the dashboard. Everything is off by default.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(default, deny_unknown_fields)]
+pub struct Notify {
+    /// Webhook addresses (`http://` or `https://`). Slack, Discord, Teams and
+    /// Mattermost all accept the `slack` style.
+    pub webhooks: Vec<String>,
+    /// `json` (the whole record) or `slack` (a line of text).
+    pub webhook_style: String,
+    /// Syslog collector as `host:port`, over UDP.
+    pub syslog: Option<String>,
+    /// `rfc5424`, `cef` (ArcSight, Splunk, Sentinel) or `json`.
+    pub syslog_format: String,
+    /// Mail relay as `host:port`. Plain SMTP with no login and no TLS, so use
+    /// a relay on the machine or the local network.
+    pub smtp: Option<String>,
+    pub email_from: String,
+    pub email_to: Vec<String>,
+    /// Lowest tier that is sent: 1 alert, 2 network block, 3 suspend.
+    /// Releases and approvals are always sent.
+    pub min_tier: u8,
+}
+
+impl Default for Notify {
+    fn default() -> Self {
+        Self {
+            webhooks: Vec::new(),
+            webhook_style: "json".into(),
+            syslog: None,
+            syslog_format: "rfc5424".into(),
+            smtp: None,
+            email_from: "aegis@localhost".into(),
+            email_to: Vec::new(),
+            min_tier: 1,
+        }
+    }
+}
+
+impl Notify {
+    pub fn is_empty(&self) -> bool {
+        self.webhooks.is_empty() && self.syslog.is_none() && self.smtp.is_none()
+    }
+
+    fn validate(&self) -> Result<(), RulesError> {
+        if self
+            .webhooks
+            .iter()
+            .any(|u| !(u.starts_with("http://") || u.starts_with("https://")))
+        {
+            return Err(RulesError::Invalid(
+                "notify webhooks must start with http:// or https://",
+            ));
+        }
+        if !matches!(self.webhook_style.as_str(), "json" | "slack") {
+            return Err(RulesError::Invalid(
+                "notify webhook_style must be json or slack",
+            ));
+        }
+        if !matches!(self.syslog_format.as_str(), "rfc5424" | "cef" | "json") {
+            return Err(RulesError::Invalid(
+                "notify syslog_format must be rfc5424, cef or json",
+            ));
+        }
+        if !(1..=3).contains(&self.min_tier) {
+            return Err(RulesError::Invalid("notify min_tier must be 1, 2 or 3"));
+        }
+        if self.smtp.is_some() && self.email_to.is_empty() {
+            return Err(RulesError::Invalid(
+                "notify smtp needs at least one email_to",
+            ));
+        }
+        Ok(())
+    }
+}
+
 /// Tunable policy. Defaults mirror `policy/default-rules.toml`.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(default, deny_unknown_fields)]
@@ -90,6 +165,8 @@ pub struct Rules {
     pub vault_budget_mb: u64,
     /// Inline guard: days a program's copies are kept.
     pub vault_keep_days: u64,
+    /// Alerts to chat, mail, syslog and webhooks.
+    pub notify: Notify,
 }
 
 /// Unix-style text of a path, so rules written for the protected machine
@@ -254,6 +331,7 @@ impl Default for Rules {
             vault_max_file_mb: 256,
             vault_budget_mb: 2048,
             vault_keep_days: 7,
+            notify: Notify::default(),
         }
     }
 }
@@ -287,6 +365,7 @@ impl Rules {
                 "thresholds must satisfy 0 < benign <= tier1 < tier2 < tier3 <= 1",
             ));
         }
+        self.notify.validate()?;
         if self.streak_threshold == 0 {
             return Err(RulesError::Invalid("streak_threshold must be at least 1"));
         }

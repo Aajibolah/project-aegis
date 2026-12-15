@@ -24,8 +24,10 @@ use rand::{rngs::StdRng, Rng, SeedableRng};
 
 use crate::{
     api::{router, Shared},
+    audit::AuditLog,
     decoys::Decoys,
     engine::{Approval, Engine, EngineConfig, Incident, Mode},
+    notify::{self, Notifier},
     state::{Signed, StateDir},
 };
 
@@ -268,6 +270,8 @@ fn engine_loop(
     state: StateDir,
     simulate: bool,
     stop: Arc<AtomicBool>,
+    mut audit: Option<AuditLog>,
+    notifier: Option<Notifier>,
 ) {
     let mut saved = Instant::now();
     let threshold = shared.engine().rules().dropped_events_alert;
@@ -290,6 +294,18 @@ fn engine_loop(
             }
             Err(RecvTimeoutError::Timeout) => {}
             Err(RecvTimeoutError::Disconnected) => break,
+        }
+        let notices = shared.engine().take_notices();
+        for notice in notices {
+            if let Some(log) = audit.as_mut() {
+                let detail = serde_json::to_string(&notice).unwrap_or_default();
+                if let Err(e) = log.append(notice.kind, &detail) {
+                    tracing::error!("cannot write the audit log: {e:#}");
+                }
+            }
+            if let Some(n) = &notifier {
+                n.send(notice);
+            }
         }
         let baseline = saved.elapsed() > Duration::from_secs(60);
         if baseline {
@@ -448,12 +464,31 @@ pub async fn run(options: Options) -> Result<()> {
         simulator: simulate.then_some(sender),
         started: Instant::now(),
         tick: AtomicU64::new(crate::unix_ms()),
+        state_dir: (!simulate).then(|| state.0.clone()),
     });
+    let (audit, notifier) = if simulate {
+        (None, None)
+    } else {
+        let mut log = match AuditLog::open(&state) {
+            Ok(l) => Some(l),
+            Err(e) => {
+                tracing::error!("the audit log is off: {e:#}");
+                None
+            }
+        };
+        if let Some(l) = log.as_mut() {
+            let _ = l.append(
+                "daemon_started",
+                &format!("version {}, mode {mode:?}", env!("CARGO_PKG_VERSION")),
+            );
+        }
+        (log, notify::start(shared.engine().rules().notify.clone()))
+    };
     let worker = {
         let (shared, state, stop) = (shared.clone(), state.clone(), stop.clone());
         thread::Builder::new()
             .name("aegis-engine".into())
-            .spawn(move || engine_loop(shared, receiver, state, simulate, stop))?
+            .spawn(move || engine_loop(shared, receiver, state, simulate, stop, audit, notifier))?
     };
     tracing::info!(?mode, "dashboard and API on http://{listen}");
     let served = axum::serve(listener, router(shared))

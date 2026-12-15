@@ -1,5 +1,7 @@
 # The dashboard
 
+See the [Dashboard tour](#/docs/dashboard-tour) for screenshots of every part, and the [walkthrough](#/docs/dashboard-walkthrough) for one incident from start to finish.
+
 The dashboard is built into `aegisd` and listens only on your own computer (`127.0.0.1:7878`). Open it with `aegisd dashboard`, which prints a link containing the access token. The page removes the token from the address bar once it has read it.
 
 To reach it on a server, use an SSH tunnel: `ssh -L 7878:127.0.0.1:7878 server`, then open the link on your own computer.

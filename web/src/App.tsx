@@ -1,5 +1,6 @@
 import { ArrowDown, BookOpen, Download, GitFork, Server } from "lucide-react"
 import type { ReactNode } from "react"
+import { Roadmap } from "@/components/roadmap"
 import { Reveal } from "@/components/reveal"
 import { Accordion, AccordionContent, AccordionItem, AccordionTrigger } from "@/components/ui/accordion"
 import { Badge } from "@/components/ui/badge"
@@ -27,18 +28,16 @@ const guardrails = [
   ["Signed saved state", "What Aegis learned and the programs you approved are saved with a checksum. A file that fails it is discarded and raises an alert. The key can be sealed to the machine's TPM."],
 ]
 
-const roadmap = [
-  ["Done", "Preview, version 0.4.0", "Anomaly engine, dashboard, and on Linux: write, rename, delete and network monitoring, freezing that a signal cannot undo, signed unlock and approvals (including hardware keys), an optional inline guard with a vault, decoy files and other warning signs, egress lists and DNS watching, alerts to chat, mail and syslog, a tamper-evident audit log, a fleet server with signed policy, a test harness, and a detection-only agent for Windows."],
-  ["Next", "Quiet watching", "Week-long watch-only runs on real machines, then fixes for false alarms."],
-  ["Then", "Proven and deeper", "Tuning, tests against realistic attacks, eBPF sensors, copy-on-write snapshots, TPM sealing tried on real hardware, and opt-in telemetry (off by default, counters only)."],
-  ["Later", "Stopping programs on Windows and macOS", "Windows and macOS now detect only. Containing a program there depends on driver signing and Apple's Endpoint Security entitlement."],
-]
 
 const faq = [
   ["Can I run it today?", "As an early preview, version 0.4.0. Try simulate mode anywhere, or run it in dry run on Linux. It has not been proven against real malware, so do not rely on it for protection."],
-  ["Do you host anything?", "No. The daemon runs and decides on your own machine. There is no Aegis cloud, account or telemetry endpoint today. A future release is planned to add telemetry that is off by default, shows you exactly what it would send, and only counts things."],
+  ["Do you host anything?", "No. The daemon runs and decides on your own machine. There is no Aegis cloud, account or telemetry endpoint. It only sends something out if you set up alerts or a fleet server yourself. Opt-in telemetry is planned for 0.5.0: off by default, counters only, and it shows you exactly what it would send."],
   ["Who holds the keys?", "You do. Make them on your own computer with aegisd keygen and copy only the two public files to the protected machine."],
-  ["Upgrading from 0.1.0?", "Read the migration notes first. New keys are made off the machine, exemptions now use full paths, and the learned baseline starts again. Upgrading from 0.2.x needs nothing."],
+  ["Upgrading from 0.1.0?", "Read the migration notes first. New keys are made off the machine, exemptions now use full paths, and the learned baseline starts again. Upgrading from 0.2.x or 0.3.x needs nothing."],
+  ["Does it work on Windows and macOS?", "On Windows as a detection-only agent: it sees file changes but not which program made them, and cannot stop anything. The macOS version is not verified yet. Linux is the only platform with real enforcement."],
+  ["Can I use a YubiKey?", "Yes. Unlock and approval tokens can be signed with an OpenSSH key, including the FIDO2 kind. The ordinary key path is tested against real OpenSSH; the FIDO2 path has not yet met a physical key."],
+  ["Will I hear about an incident?", "If you set it up: alerts can go to chat, mail, syslog or a webhook, and a fleet server can collect them from many machines. See the docs."],
+  ["Can I see what the dashboard looks like?", "Yes: the docs have a dashboard tour and a walkthrough with screenshots."],
   ["Where are the instructions?", "In the docs: install steps, every setting and command, how the detection works, and what to do about false alarms."],
   ["Does it replace antivirus or EDR?", "No. It is meant as an extra containment layer for behaviour that looks like an attack in progress."],
 ]
@@ -162,17 +161,7 @@ sudo ./aegis/install.sh \\
         </Section>
 
         <Section title="Roadmap">
-          <ol className="grid grid-cols-[minmax(0,1fr)] gap-6 sm:grid-cols-2 lg:grid-cols-4">
-            {roadmap.map(([phase, name, body], i) => (
-              <li key={phase}>
-                <Reveal delay={i * 60} className="border-t-2 pt-4">
-                  <p className="font-mono text-xs text-muted-foreground">{phase}</p>
-                  <h3 className="mt-1 font-medium">{name}</h3>
-                  <p className="mt-1.5 text-sm text-muted-foreground">{body}</p>
-                </Reveal>
-              </li>
-            ))}
-          </ol>
+          <Roadmap />
         </Section>
 
         <Section title="Questions">

@@ -115,6 +115,38 @@
   .travel { transition: none !important; }
 }
 
+/* Roadmap timeline: the rail fills, milestones rise in, the current one pulses. */
+.tl-fill {
+  transform-origin: top;
+  transform: scaleY(0);
+  transition: transform 2200ms cubic-bezier(0.22, 0.8, 0.24, 1);
+}
+.tl[data-shown="true"] .tl-fill {
+  transform: scaleY(1);
+}
+.tl-item {
+  transition:
+    opacity 520ms var(--ease-out-strong) var(--delay, 0ms),
+    transform 520ms var(--ease-out-strong) var(--delay, 0ms);
+}
+.tl-item[data-shown="false"] {
+  opacity: 0;
+  transform: translateX(-10px);
+}
+.tl-ping {
+  animation: tl-ping 2.2s cubic-bezier(0, 0, 0.2, 1) infinite;
+}
+@keyframes tl-ping {
+  0% { transform: scale(1); opacity: 0.8; }
+  75%, 100% { transform: scale(2.1); opacity: 0; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .tl-fill { transition: none; transform: scaleY(1); }
+  .tl-item { transition-property: opacity; }
+  .tl-item[data-shown="false"] { transform: none; }
+  .tl-ping { animation: none; }
+}
+
 /* Documentation pages: styles for rendered markdown. */
 .doc {
   max-width: 46rem;

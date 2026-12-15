@@ -210,7 +210,7 @@ export function Workflow() {
           </div>
         </div>
 
-        <div className="grid border-t md:grid-cols-2">
+        <div className="grid grid-cols-[minmax(0,1fr)] border-t md:grid-cols-2">
           <div className="space-y-4 border-b p-5 md:border-r md:border-b-0">
             <Meter label="Half-space trees" value={frame.event.hst} shown={scored} />
             <Meter label="Welford variance" value={frame.event.welford} shown={scored} />

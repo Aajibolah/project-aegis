@@ -11,6 +11,10 @@
 - **Second opinion.** A random forest (in `aegis-ml`) trained by `aegis-bench train` is built in. When an already risky event gets 90 percent or more from it, Aegis raises an alert and logs `second_opinion`. It never lowers a score or contains alone. `second_opinion = false` turns it off.
 - **Test harness.** New crate `aegis-bench`: `run` plays eleven attack imitations over many seeds and reports caught, contained, events to detect and false alarms; CI runs it with `--check`. Results are in `docs/BENCHMARKS.md`, with their limits.
 
+## 2026-12-15 WCAST: signed releases and a parts list (unreleased)
+
+- Release builds now get a GitHub build-provenance attestation (`gh attestation verify`) and an SPDX parts list (`aegisd-sbom.spdx.json`), both covered by `SHA256SUMS`. New docs page "Verifying a download". Package repositories and an outside audit are not done; the page says so.
+
 ## 2026-12-15 WCAST: network watch (unreleased)
 
 - **Egress lists.** `[[egress]]` in the rules names where a program may connect. A connection outside the list raises the program to the network-block tier at once and is logged as `egress_violation`.

@@ -9,5 +9,5 @@ pub mod types;
 
 pub use features::{FeatureVector, Model, ProcessWindow, DIMS};
 pub use rules::is_protected_path;
-pub use rules::{Egress, Exempt, Notify, Rules};
+pub use rules::{Egress, Exempt, Notify, Rules, Telemetry};
 pub use types::{EventKind, ProcessIdentity, ProcessKey, SecurityEvent, ThreatTier};

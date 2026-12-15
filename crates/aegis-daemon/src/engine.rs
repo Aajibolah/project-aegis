@@ -358,6 +358,7 @@ impl Engine {
     /// section stays: where a machine reports is set on the machine itself.
     pub fn apply_policy(&mut self, mut rules: Rules) -> Result<(), String> {
         rules.notify = self.config.rules.notify.clone();
+        rules.telemetry = self.config.rules.telemetry.clone();
         rules.validate().map_err(|e| e.to_string())?;
         self.exemptions = Exemptions::new(&rules.exempt, self.config.verify_exemptions);
         self.dns = TunnelTracker::new(60_000, rules.dns_burst.max(1));

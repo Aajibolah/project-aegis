@@ -121,6 +121,49 @@ impl Egress {
     }
 }
 
+/// Anonymous usage counters. Off by default; nothing is sent unless `enabled`
+/// is true and an `endpoint` is given. The collector is yours to choose.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(default, deny_unknown_fields)]
+pub struct Telemetry {
+    pub enabled: bool,
+    /// Where the counters are posted (`http://` or `https://`).
+    pub endpoint: Option<String>,
+    /// Hours between reports, at least 1.
+    pub interval_hours: u64,
+}
+
+impl Default for Telemetry {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            endpoint: None,
+            interval_hours: 24,
+        }
+    }
+}
+
+impl Telemetry {
+    pub(crate) fn validate(&self) -> Result<(), RulesError> {
+        if self.interval_hours == 0 {
+            return Err(RulesError::Invalid(
+                "telemetry interval_hours must be at least 1",
+            ));
+        }
+        if self.enabled {
+            match &self.endpoint {
+                Some(u) if u.starts_with("http://") || u.starts_with("https://") => {}
+                _ => {
+                    return Err(RulesError::Invalid(
+                        "telemetry needs an endpoint that starts with http:// or https://",
+                    ))
+                }
+            }
+        }
+        Ok(())
+    }
+}
+
 /// Where alerts are sent besides the dashboard. Everything is off by default.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(default, deny_unknown_fields)]
@@ -268,6 +311,8 @@ pub struct Rules {
     pub vault_keep_days: u64,
     /// Alerts to chat, mail, syslog and webhooks.
     pub notify: Notify,
+    /// Anonymous counters, off by default. Kept local: signed policy never changes it.
+    pub telemetry: Telemetry,
     /// Per program lists of where it may connect.
     pub egress: Vec<Egress>,
     /// Names asked under one domain within a minute that count as DNS
@@ -441,6 +486,7 @@ impl Default for Rules {
             vault_budget_mb: 2048,
             vault_keep_days: 7,
             notify: Notify::default(),
+            telemetry: Telemetry::default(),
             egress: Vec::new(),
             dns_burst: 40,
             second_opinion: true,
@@ -478,6 +524,7 @@ impl Rules {
             ));
         }
         self.notify.validate()?;
+        self.telemetry.validate()?;
         for e in &self.egress {
             if !unix_text(&e.program).starts_with('/')
                 || e.allow.iter().any(|a| parse_allowed(a).is_none())

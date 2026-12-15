@@ -637,6 +637,9 @@ pub async fn run(options: Options) -> Result<()> {
             fleet_sync(shared.clone(), state.clone(), url, token, stop.clone());
         }
     }
+    if !simulate {
+        crate::telemetry::start(shared.clone(), stop.clone());
+    }
     let (dns_tx, dns_rx) = sync_channel::<(String, u64)>(4096);
     let dns_rx = if dns && !simulate && shared.engine().rules().dns_burst > 0 {
         match aegis_platform::start_dns(dns_tx) {

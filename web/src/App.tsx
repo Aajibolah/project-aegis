@@ -28,14 +28,14 @@ const guardrails = [
 ]
 
 const roadmap = [
-  ["Done", "Preview, version 0.3.0", "Anomaly engine, dashboard, and on Linux: write, rename, delete and network monitoring, freezing that a signal cannot undo, signed unlock and approvals, an optional inline guard with a vault of safe copies, signed saved state, and a one-script install."],
+  ["Done", "Preview, version 0.4.0", "Anomaly engine, dashboard, and on Linux: write, rename, delete and network monitoring, freezing that a signal cannot undo, signed unlock and approvals (including hardware keys), an optional inline guard with a vault, decoy files and other warning signs, egress lists and DNS watching, alerts to chat, mail and syslog, a tamper-evident audit log, a fleet server with signed policy, a test harness, and a detection-only agent for Windows and macOS."],
   ["Next", "Quiet watching", "Week-long watch-only runs on real machines, then fixes for false alarms."],
   ["Then", "Proven and deeper", "Tuning, tests against realistic attacks, eBPF sensors, copy-on-write snapshots, TPM sealing tried on real hardware, and opt-in telemetry (off by default, counters only)."],
-  ["Later", "Windows and macOS", "Depends on driver signing and Apple's Endpoint Security entitlement."],
+  ["Later", "Stopping programs on Windows and macOS", "Windows and macOS now detect only. Containing a program there depends on driver signing and Apple's Endpoint Security entitlement."],
 ]
 
 const faq = [
-  ["Can I run it today?", "As an early preview, version 0.2.1. Try simulate mode anywhere, or run it in dry run on Linux. It has not been proven against real malware, so do not rely on it for protection."],
+  ["Can I run it today?", "As an early preview, version 0.4.0. Try simulate mode anywhere, or run it in dry run on Linux. It has not been proven against real malware, so do not rely on it for protection."],
   ["Do you host anything?", "No. The daemon runs and decides on your own machine. There is no Aegis cloud, account or telemetry endpoint today. A future release is planned to add telemetry that is off by default, shows you exactly what it would send, and only counts things."],
   ["Who holds the keys?", "You do. Make them on your own computer with aegisd keygen and copy only the two public files to the protected machine."],
   ["Upgrading from 0.1.0?", "Read the migration notes first. New keys are made off the machine, exemptions now use full paths, and the learned baseline starts again. Upgrading from 0.2.x needs nothing."],

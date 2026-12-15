@@ -5,6 +5,10 @@
 - On Windows and macOS `aegisd daemon --watch FOLDER` now runs, using the system's file change notifications (`notify`). Events carry real entropy, magic-number and rename information, and feed the same scoring, decoys, alerts and fleet reporting. They cannot name the program, so everything is attributed to "host activity"; nothing can be contained, so it is dry run only. Tested on Windows with real file changes.
 - Decoys are now planted before the sensors start, so the daemon's own writes are never counted.
 
+## 2026-12-15 WCAST: version 0.4.0
+
+- Version 0.4.0: warning signs, network watch, alerts, audit log, hardware keys, second opinion, test harness, fleet server and signed policy, the Windows and macOS detection agent, and attested builds. Everything under "unreleased" below up to the 0.3.0 entry is part of it. Opt-in telemetry moved to 0.5.0.
+
 ## 2026-12-15 WCAST: fleet server and signed policy (unreleased)
 
 - **Signed policy.** `aegisd policy-sign` signs a rules file with the operator key. Agents check the signature, the rules and a rising version, then apply it; the machine's own `[notify]` section is never replaced. The one in force is saved as `applied-policy.json` and checked again at start.

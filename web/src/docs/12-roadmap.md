@@ -10,6 +10,14 @@ Where Aegis is, in plain terms. The full list with reasons is in [docs/ROADMAP.m
 - **Approve program** and **folder exceptions** for false alarms.
 - **Inline guard** and **vault**: stop a flagged program's file opens, and keep safe copies, with a restore command.
 - **Signed saved state**, with a TPM-ready key.
+- **Warning signs**: decoy files, process lineage, backup tampering, persistence.
+- **Network watch**: per-program egress lists and DNS tunnelling detection.
+- **Alerts** to webhooks, chat, syslog (RFC 5424, CEF, JSON) and mail; a **tamper-evident audit log**; one-click **restore** of the guard's copies.
+- **Hardware keys** (OpenSSH, FIDO2) for unlock and approval.
+- **Second opinion** from a trained random forest, and the **aegis-bench** harness with published numbers.
+- **Fleet server** with roles, SSO through a proxy, and operator-signed policy.
+- **Detection-only agent** for Windows and macOS.
+- **Signed build attestations and a parts list** on releases.
 
 ## Next
 
@@ -19,12 +27,14 @@ Where Aegis is, in plain terms. The full list with reasons is in [docs/ROADMAP.m
 4. **eBPF sensors.** The guard covers file opens in watched folders. eBPF would see every connection, including very short ones, and keep the identity of programs that exit instantly.
 5. **True copy-on-write snapshots**, to cover what a program changed before its first odd event.
 6. **TPM sealing tried on real hardware**, including the recovery key.
-7. **Opt-in telemetry** (planned for 0.4.0). Today Aegis sends nothing anywhere. A future release will let you choose to share anonymous counters so detection and crashes can be improved. It will be **off by default**, turned on by one setting, and `aegisd telemetry show` will print the exact message before anything is sent. It will contain only totals (version, platform, mode, health, and counts of events and incidents by tier). It will never contain file names or paths, program names, addresses, host names or file contents. You will be able to point it at a collector you run yourself.
+7. **Opt-in telemetry** (planned for 0.5.0; it did not make 0.4.0). Today Aegis sends nothing anywhere. A future release will let you choose to share anonymous counters so detection and crashes can be improved. It will be **off by default**, turned on by one setting, and `aegisd telemetry show` will print the exact message before anything is sent. It will contain only totals (version, platform, mode, health, and counts of events and incidents by tier). It will never contain file names or paths, program names, addresses, host names or file contents. You will be able to point it at a collector you run yourself.
 
-## Later
+## Not done yet, from the ideas list
 
-Windows (needs a signed minifilter driver), then macOS (needs Apple's Endpoint Security entitlement). Fleet management and a hosted console come after that.
-
-## What would make Aegis stronger
-
-See the repository's [roadmap](https://github.com/Aajibolah/project-aegis/blob/main/docs/ROADMAP.md) for ideas under consideration, including process-lineage detection, shadow-copy protection, a supervised decision-tree second opinion, and honeypot files.
+- **Containment on Windows and macOS** (needs a signed driver and Apple's Endpoint Security permission).
+- **TLS connection fingerprints** (JA3/JA4), **SSH brute-force detection**, and detection of new accounts and services created through commands rather than files.
+- **btrfs, ZFS or LVM snapshots** before containment. The vault copies files; it does not snapshot a volume.
+- **A fleet web page** and built-in OIDC or SAML sign-in (a proxy does it today).
+- **Hardware key test on a real device.** The OpenSSH key path is tested; the FIDO2 path follows the specification but has not met a physical key.
+- **Package repositories** (apt, dnf, Homebrew, winget) and an **outside security audit**.
+- **Training the second opinion on real attack recordings**, and a **week-long soak on real machines**. Every number published so far comes from imitations.

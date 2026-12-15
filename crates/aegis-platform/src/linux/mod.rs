@@ -14,12 +14,14 @@ use aegis_core::{ProcessIdentity, ProcessKey};
 use crate::{procfs, EventSink, PlatformError};
 
 mod dns;
+mod exec;
 mod files;
 mod guard;
 pub use dns::start as start_dns;
 mod names;
 mod network;
 mod responder;
+mod ssh;
 
 pub use responder::LinuxResponder;
 
@@ -106,9 +108,18 @@ pub fn start_sensors(watch: &[PathBuf], sink: EventSink) -> Result<Vec<String>, 
             }
         }
     }
+    match exec::start(sink.clone()) {
+        Ok(note) => started.push(note),
+        Err(e) => started.push(format!("risky command lines NOT observed ({e})")),
+    }
     network::start(sink)?;
     started.push("outbound TCP sampling".into());
     Ok(started)
+}
+
+/// Follows sshd's log lines into `sender`.
+pub fn start_ssh(sender: std::sync::mpsc::SyncSender<String>) -> Result<String, PlatformError> {
+    ssh::start(sender)
 }
 
 /// Starts the inline guard: opens by processes in `table` are refused or copied

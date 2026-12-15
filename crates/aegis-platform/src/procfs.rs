@@ -202,3 +202,56 @@ mod tests {
         assert_eq!((ip, port), ("203.0.113.9".parse().unwrap(), 443));
     }
 }
+
+/// `/proc/PID/cmdline` is the arguments separated by NUL bytes.
+pub fn parse_cmdline(raw: &[u8]) -> Vec<String> {
+    raw.split(|b| *b == 0)
+        .filter(|a| !a.is_empty())
+        .map(|a| String::from_utf8_lossy(a).into_owned())
+        .collect()
+}
+
+/// The process id in a kernel process-connector message that reports an
+/// `exec`, or `None` for any other message. Layout: a 16 byte netlink header,
+/// a 20 byte connector header, then the event (kind, cpu, timestamp, data).
+pub fn parse_exec_event(buf: &[u8]) -> Option<u32> {
+    const EXEC: u32 = 2;
+    let word = |at: usize| {
+        buf.get(at..at + 4)
+            .map(|b| u32::from_ne_bytes(b.try_into().unwrap()))
+    };
+    // Connector index and value must both be the process connector (1, 1).
+    if word(16)? != 1 || word(20)? != 1 || word(36)? != EXEC {
+        return None;
+    }
+    // After the kind (4), cpu (4) and timestamp (8): process pid, then thread group id.
+    word(56)
+}
+
+#[cfg(test)]
+mod exec_tests {
+    use super::*;
+
+    #[test]
+    fn splits_arguments() {
+        assert_eq!(
+            parse_cmdline(b"useradd\0-m\0eve\0"),
+            ["useradd", "-m", "eve"]
+        );
+        assert!(parse_cmdline(b"").is_empty());
+    }
+
+    #[test]
+    fn reads_exec_messages_only() {
+        let mut m = vec![0u8; 60];
+        m[16..20].copy_from_slice(&1u32.to_ne_bytes());
+        m[20..24].copy_from_slice(&1u32.to_ne_bytes());
+        m[36..40].copy_from_slice(&2u32.to_ne_bytes());
+        m[52..56].copy_from_slice(&41u32.to_ne_bytes());
+        m[56..60].copy_from_slice(&42u32.to_ne_bytes());
+        assert_eq!(parse_exec_event(&m), Some(42));
+        m[36..40].copy_from_slice(&1u32.to_ne_bytes()); // a fork, not an exec
+        assert_eq!(parse_exec_event(&m), None);
+        assert_eq!(parse_exec_event(&m[..30]), None);
+    }
+}

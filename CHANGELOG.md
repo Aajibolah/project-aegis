@@ -1,5 +1,18 @@
 # Changelog
 
+## 2026-12-16 WCAST: SSH password guessing, docs menu, roadmap rewrite (unreleased)
+
+- **SSH password guessing.** On Linux the daemon follows sshd's log and opens an incident after `ssh_fail_burst` (default 10) failed logins from one address in a minute, and raises it if that address then gets in. Alert only. The simulator has an **SSH password guessing** button.
+- **Website.** A menu button replaces the sideways page list in the docs on small screens. The roadmap page and timeline are rewritten.
+
+## 2026-12-15 WCAST: fleet web page (unreleased)
+
+- **Fleet web page.** The fleet server now serves a page at `/`: machines with online or quiet state, policy version and alert counts, a filterable alert list, and (for admins) publishing a signed `policy.json`. Sign in with a viewer or admin token (kept in the tab only) or through the SSO proxy. Plain files, no build step; alert text is shown as text only and a strict content policy blocks anything but the server's own script and style. New `GET /fleet/whoami`. Policy signing stays offline.
+
+## 2026-12-15 WCAST: risky command lines (unreleased)
+
+- **Risky commands.** On Linux the daemon now hears when a program starts (kernel process connector with root, a 100 ms `/proc` scan without) and raises an alert for a short list of known commands: deleting snapshots (`lvremove`, `zfs destroy`, `btrfs subvolume delete`, `snapper delete`), adding accounts (`useradd`, `usermod -aG sudo`) and enabling services (`systemctl enable`). New event type `exec`, kept short and with password-like arguments hidden. Alert only; `command_watch = false` turns it off. The dashboard simulator has a **Risky command run** button.
+
 ## 2026-12-15 WCAST: opt-in telemetry (unreleased)
 
 - **Telemetry**, off by default. Set `[telemetry] enabled = true` and an `endpoint` (your own collector) in the rules; the daemon then posts counters every `interval_hours` (default 24). The message has the version, platform, mode, uptime, event total and incident counts by tier, and nothing else. `aegisd telemetry show` prints it, and `GET /api/telemetry` shows the live one. Signed policy cannot turn it on or off.

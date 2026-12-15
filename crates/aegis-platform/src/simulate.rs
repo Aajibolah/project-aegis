@@ -34,6 +34,8 @@ pub enum Scenario {
     Persistence,
     /// A program with an egress list connects somewhere it may not.
     Egress,
+    /// A program is started to delete snapshots and add an account.
+    Command,
 }
 
 impl Scenario {
@@ -51,6 +53,7 @@ impl Scenario {
             "backup-wipe" => Some(Self::BackupWipe),
             "persistence" => Some(Self::Persistence),
             "egress" => Some(Self::Egress),
+            "command" => Some(Self::Command),
             _ => None,
         }
     }
@@ -296,6 +299,20 @@ pub fn scenario(kind: Scenario, start: u64) -> Vec<SecurityEvent> {
                     "/tmp/cleanup",
                     EventKind::FileDelete {
                         path: format!("/var/backups/db-{i}.sql.gz").into(),
+                    },
+                )
+            })
+            .collect(),
+        Scenario::Command => ["zfs destroy tank/data@daily", "useradd -m support"]
+            .iter()
+            .enumerate()
+            .map(|(i, cmd)| {
+                event(
+                    p,
+                    start + i as u64 * 300,
+                    "/tmp/.dropper",
+                    EventKind::Exec {
+                        cmdline: (*cmd).into(),
                     },
                 )
             })

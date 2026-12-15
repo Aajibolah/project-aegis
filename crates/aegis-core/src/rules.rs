@@ -318,9 +318,15 @@ pub struct Rules {
     /// Names asked under one domain within a minute that count as DNS
     /// tunnelling. 0 turns DNS watching off (it needs root and `--dns`).
     pub dns_burst: usize,
+    /// Failed SSH logins from one address within a minute that count as
+    /// password guessing. 0 turns the SSH watch off (Linux, needs the logs).
+    pub ssh_fail_burst: usize,
     /// Use the trained forest as a second opinion. It can only raise an
     /// already risky event to an alert.
     pub second_opinion: bool,
+    /// Raise an alert when a program starts with a command line that removes
+    /// snapshots, adds an account or enables a service (Linux).
+    pub command_watch: bool,
 }
 
 /// Unix-style text of a path, so rules written for the protected machine
@@ -489,7 +495,9 @@ impl Default for Rules {
             telemetry: Telemetry::default(),
             egress: Vec::new(),
             dns_burst: 40,
+            ssh_fail_burst: 10,
             second_opinion: true,
+            command_watch: true,
         }
     }
 }
@@ -622,7 +630,7 @@ impl Rules {
         match kind {
             EventKind::FileWrite { path, .. } | EventKind::FileDelete { path } => covered(path),
             EventKind::FileRename { from, to } => covered(from) && covered(to),
-            EventKind::NetConnect { .. } => false,
+            EventKind::NetConnect { .. } | EventKind::Exec { .. } => false,
         }
     }
 

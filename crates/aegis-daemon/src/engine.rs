@@ -8,7 +8,9 @@ use std::{
 
 use aegis_core::{
     dns::{name_suspect, TunnelTracker},
-    signals, Model, ProcessIdentity, ProcessKey, ProcessWindow, Rules, SecurityEvent, ThreatTier,
+    signals,
+    ssh::{parse_auth_line, BruteTracker, Finding},
+    EventKind, Model, ProcessIdentity, ProcessKey, ProcessWindow, Rules, SecurityEvent, ThreatTier,
 };
 use aegis_crypto::{TokenError, UnlockToken, UsedNonces, VerifyingKey};
 use aegis_ml::{Detector, Scores};
@@ -70,6 +72,8 @@ pub enum IncidentKind {
     /// DNS lookups that look like tunnelling or machine-made names. They belong
     /// to the machine: reading DNS off the wire cannot say which program asked.
     Dns,
+    /// Password guessing over SSH, read from sshd's own log.
+    Ssh,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -214,6 +218,7 @@ pub struct Engine {
     /// Things worth telling people about, taken by the engine loop.
     notices: Vec<Notice>,
     dns: TunnelTracker,
+    ssh: BruteTracker,
     dns_odd: VecDeque<u64>,
     /// Programs approved from the dashboard, kept across restarts.
     approvals: Vec<Approval>,
@@ -290,6 +295,7 @@ impl Engine {
             notices: Vec::new(),
             dns: TunnelTracker::new(60_000, rules_burst),
             dns_odd: VecDeque::new(),
+            ssh: BruteTracker::default(),
             approvals: Vec::new(),
             guard: None,
             prepared: HashSet::new(),
@@ -427,6 +433,14 @@ impl Engine {
             self.exempt_events += 1;
             return None;
         }
+        // A command line only matters if it is one of the known risky ones.
+        let command = match &event.kind {
+            EventKind::Exec { cmdline } => {
+                let argv: Vec<&str> = cmdline.split_whitespace().collect();
+                Some(signals::command_sign(&argv).filter(|_| self.config.rules.command_watch)?)
+            }
+            _ => None,
+        };
         self.events_total += 1;
         if self.events_total.is_multiple_of(1000) || self.processes.len() > MAX_TRACKED {
             self.evict(event.timestamp_ms);
@@ -502,6 +516,11 @@ impl Engine {
             tracked.timed_floor = tracked.timed_floor.max(level);
             tracked.timed_until = tracked.timed_until.max(now + 60_000);
         }
+        if let Some(sign) = command {
+            tracked.signals.insert(sign.name());
+            tracked.timed_floor = tracked.timed_floor.max(soft);
+            tracked.timed_until = tracked.timed_until.max(now + 60_000);
+        }
         if signals::egress_violation(rules, &event.kind, &event.binary) {
             tracked.signals.insert(signals::EGRESS);
             // The operator wrote this program's list, so a breach is not a guess.
@@ -529,8 +548,9 @@ impl Engine {
             }
             // Between the two the streak holds.
         }
-        if decoy {
-            // Nothing legitimate touches bait, so there is no streak to wait for.
+        if decoy || command.is_some() {
+            // Bait is never touched legitimately, and a command is one event
+            // from a program that may exit at once, so there is no streak to wait for.
             tracked.view.streak = tracked.view.streak.max(rules.streak_threshold);
         }
         let seen: Vec<&'static str> = tracked.signals.iter().copied().collect();
@@ -806,6 +826,71 @@ impl Engine {
         self.dirty = true;
         if fresh {
             self.notice("incident", &id, 1, 0.6, Path::new("dns lookups"), note);
+        }
+    }
+
+    /// One line from sshd's log. Opens a machine-level incident when an
+    /// address guesses passwords, and raises its score if that address then
+    /// gets in. It never blocks anything.
+    pub fn ssh_line(&mut self, line: &str, now_ms: u64) {
+        let burst = self.config.rules.ssh_fail_burst;
+        if burst == 0 {
+            return;
+        }
+        let Some(event) = parse_auth_line(line) else {
+            return;
+        };
+        let Some(finding) = self.ssh.observe(&event, burst, now_ms) else {
+            return;
+        };
+        let (note, score) = match finding {
+            Finding::Guessing { from, failures } => (
+                format!("{failures} failed SSH logins from {from} within a minute"),
+                0.6,
+            ),
+            Finding::GotIn { from, user } => (
+                format!("{from} logged in over SSH as {user} after guessing passwords"),
+                0.9,
+            ),
+        };
+        tracing::warn!("{note}");
+        let now = crate::unix_secs();
+        let open = self
+            .incidents
+            .values_mut()
+            .find(|i| i.kind == IncidentKind::Ssh && i.is_open());
+        let (id, fresh) = match open {
+            Some(i) => {
+                i.updated_at = now;
+                i.score = i.score.max(score);
+                push_log(i, note.clone());
+                (i.id.clone(), false)
+            }
+            None => {
+                let id = incident_id();
+                self.incidents.insert(
+                    id.clone(),
+                    Incident {
+                        id: id.clone(),
+                        kind: IncidentKind::Ssh,
+                        process: NO_PROCESS,
+                        binary: PathBuf::from("ssh logins"),
+                        identity: ProcessIdentity::default(),
+                        tier: ThreatTier::Alert,
+                        status: IncidentStatus::Alert,
+                        score,
+                        opened_at: now,
+                        updated_at: now,
+                        log: vec![note.clone()],
+                    },
+                );
+                (id, true)
+            }
+        };
+        self.dirty = true;
+        // Someone getting in is worth telling about even if already reported.
+        if fresh || score > 0.8 {
+            self.notice("incident", &id, 1, score, Path::new("ssh logins"), note);
         }
     }
 
@@ -1392,6 +1477,50 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn a_risky_command_raises_an_alert_and_never_contains() {
+        let keys = OperatorKeys::generate();
+        let (mut engine, now) = trained(Mode::Enforce, Arc::default(), &keys, 3);
+        let ev = |cmd: &str, pid: u32| SecurityEvent {
+            process: ProcessKey { pid, start_time: 1 },
+            ppid: 1,
+            timestamp_ms: now + 10,
+            binary: "/usr/sbin/useradd".into(),
+            identity: ProcessIdentity::default(),
+            parent_binary: None,
+            kind: EventKind::Exec {
+                cmdline: cmd.into(),
+            },
+        };
+        // An ordinary command is ignored.
+        assert!(engine.handle(&ev("systemctl status ssh", 9001)).is_none());
+        let hit = engine
+            .handle(&ev("useradd -m eve", 9002))
+            .expect("no record");
+        assert_eq!(hit.tier, ThreatTier::Alert, "{hit:?}");
+        assert!(hit.signals.contains(&"command_adds_account"));
+    }
+
+    #[test]
+    fn ssh_guessing_opens_one_incident_and_notes_a_success() {
+        let keys = OperatorKeys::generate();
+        let (mut engine, now) = trained(Mode::Enforce, Arc::default(), &keys, 2);
+        let line =
+            |m: &str| format!("Dec 16 10:00:01 web sshd[1]: {m} from 203.0.113.5 port 4 ssh2");
+        for i in 0..25u64 {
+            engine.ssh_line(&line("Failed password for root"), now + i * 100);
+        }
+        engine.ssh_line(&line("Accepted password for root"), now + 5000);
+        let ssh: Vec<_> = engine
+            .incidents()
+            .into_iter()
+            .filter(|i| i.kind == IncidentKind::Ssh)
+            .collect();
+        assert_eq!(ssh.len(), 1);
+        assert_eq!(ssh[0].log.len(), 2);
+        assert!(ssh[0].score > 0.8);
+    }
+
+    #[test]
     fn dns_tunnelling_opens_one_machine_incident() {
         let keys = OperatorKeys::generate();
         let (mut engine, _) = trained(Mode::Enforce, Arc::default(), &keys, 2);
@@ -1543,6 +1672,7 @@ pub(crate) mod tests {
             (Scenario::Lineage, "odd_parent"),
             (Scenario::BackupWipe, "backup_tampering"),
             (Scenario::Persistence, "persistence"),
+            (Scenario::Command, "command"),
         ] {
             let keys = OperatorKeys::generate();
             let (mut engine, now) = trained(Mode::Enforce, Arc::default(), &keys, 4);

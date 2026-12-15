@@ -380,6 +380,7 @@ struct Outputs {
     audit: Option<AuditLog>,
     notifier: Option<Notifier>,
     dns_rx: Option<Receiver<(String, u64)>>,
+    ssh_rx: Option<Receiver<String>>,
 }
 
 fn engine_loop(
@@ -394,6 +395,7 @@ fn engine_loop(
         mut audit,
         notifier,
         dns_rx,
+        ssh_rx,
     } = outputs;
     let mut saved = Instant::now();
     let threshold = shared.engine().rules().dropped_events_alert;
@@ -425,6 +427,11 @@ fn engine_loop(
                 if taken >= 500 {
                     break;
                 }
+            }
+        }
+        if let Some(rx) = &ssh_rx {
+            for line in rx.try_iter().take(500) {
+                shared.engine().ssh_line(&line, crate::unix_ms());
             }
         }
         let notices = shared.engine().take_notices();
@@ -652,6 +659,21 @@ pub async fn run(options: Options) -> Result<()> {
     } else {
         None
     };
+    let (ssh_tx, ssh_rx) = sync_channel::<String>(4096);
+    let ssh_rx = if !simulate && shared.engine().rules().ssh_fail_burst > 0 {
+        match aegis_platform::start_ssh(ssh_tx) {
+            Ok(note) => {
+                tracing::info!("watching {note}");
+                Some(ssh_rx)
+            }
+            Err(e) => {
+                tracing::debug!("SSH watching is off: {e}");
+                None
+            }
+        }
+    } else {
+        None
+    };
     let (audit, notifier) = if simulate {
         (None, None)
     } else {
@@ -685,6 +707,7 @@ pub async fn run(options: Options) -> Result<()> {
                         audit,
                         notifier,
                         dns_rx,
+                        ssh_rx,
                     },
                 )
             })?

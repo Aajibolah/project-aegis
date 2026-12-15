@@ -6,6 +6,10 @@ The dashboard is built into `aegisd` and listens only on your own computer (`127
 
 To reach it on a server, use an SSH tunnel: `ssh -L 7878:127.0.0.1:7878 server`, then open the link on your own computer.
 
+![The dashboard in simulation mode, with counters, the simulate panel and open incidents](./dashboard/02-overview.png)
+
+Select any screenshot to open it at full size.
+
 ## Top bar
 
 The badge shows the mode: **Dry run** (watching only), **Enforcing** (acting), or **Simulation** (pretend events). The dot and "up" time show whether the dashboard is connected to the daemon.
@@ -28,8 +32,11 @@ Each incident shows the program, its process id, the user it ran as, the contain
 - **Release.** For a contained program. You make a signed token where your secret key is kept and paste it in. The program is released and left alone until it exits. See [Containment](#/docs/containment).
 - **Approve program.** For a false alarm that should not come back. Also needs a signed token. See [Handling false alarms](#/docs/false-alarms).
 
-Two other kinds of incident can appear:
+![Incidents raised by a browser starting a shell, SSH password guessing, a command that deletes snapshots, and an encrypting program](./dashboard/18-incidents-new-signals.png)
 
+Some incidents belong to the machine as a whole and not to one program:
+
+- **SSH password guessing** and **Suspicious DNS lookups.** See [Warning signs](#/docs/warning-signs) and [Network watch](#/docs/network-watch).
 - **Sensors dropped events.** Aegis was overrun and some activity was not scored. An attacker can cause this on purpose, so Aegis treats it as an alarm.
 - **Saved state failed its check.** A saved file (the learned baseline or the list of approvals) did not match its checksum at startup and was discarded. See [Keys and security](#/docs/keys-and-security). Acknowledge it with a signed token once you have looked into it.
 
@@ -47,4 +54,6 @@ A live list of recent events with the program, the action, the target and the sc
 
 ## Simulation panel
 
-Only in `--simulate` mode. The buttons feed pretend ransomware, rename sweeps, beacons and a harmless spike into the engine, so you can see each reaction without any risk.
+Only in `--simulate` mode. Each button feeds a pretend attack, or a harmless spike, into the engine, so you can see each reaction without any risk.
+
+![The simulate panel with all its buttons](./dashboard/19-simulator-buttons.png)

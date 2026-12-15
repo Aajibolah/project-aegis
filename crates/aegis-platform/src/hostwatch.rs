@@ -29,7 +29,10 @@ use notify::{
 use crate::{EventSink, PlatformError};
 
 /// The one process every event is attributed to.
-pub const HOST_PROCESS: ProcessKey = ProcessKey { pid: 0, start_time: 0 };
+pub const HOST_PROCESS: ProcessKey = ProcessKey {
+    pid: 0,
+    start_time: 0,
+};
 pub const HOST_BINARY: &str = "(host activity, program unknown)";
 /// The same file changing again within this time is one event.
 const SAME_FILE: Duration = Duration::from_millis(300);
@@ -122,7 +125,10 @@ fn translate(change: &notify::Event, seen: &mut Seen) -> Vec<SecurityEvent> {
                 if is_old {
                     seen.old_name = Some(path.clone());
                 } else if let Some(from) = seen.old_name.take() {
-                    out.push(event(EventKind::FileRename { from, to: path.clone() }));
+                    out.push(event(EventKind::FileRename {
+                        from,
+                        to: path.clone(),
+                    }));
                 }
             }
             out
@@ -143,11 +149,14 @@ pub fn start(watch: &[PathBuf], sink: EventSink) -> Result<Vec<String>, Platform
         ));
     }
     let (tx, rx) = channel();
-    let mut watcher = notify::recommended_watcher(tx).map_err(|e| PlatformError::Failed(e.to_string()))?;
+    let mut watcher =
+        notify::recommended_watcher(tx).map_err(|e| PlatformError::Failed(e.to_string()))?;
     for folder in watch {
         watcher
             .watch(folder, RecursiveMode::Recursive)
-            .map_err(|e| PlatformError::Failed(format!("cannot watch {}: {e}", folder.display())))?;
+            .map_err(|e| {
+                PlatformError::Failed(format!("cannot watch {}: {e}", folder.display()))
+            })?;
     }
     thread::Builder::new()
         .name("aegis-hostwatch".into())
@@ -184,9 +193,15 @@ mod tests {
         thread::sleep(Duration::from_millis(300));
 
         // High-entropy bytes, like an encrypted file.
-        let noise: Vec<u8> = (0..8192u32).map(|i| (i.wrapping_mul(2_654_435_761) >> 13) as u8).collect();
+        let noise: Vec<u8> = (0..8192u32)
+            .map(|i| (i.wrapping_mul(2_654_435_761) >> 13) as u8)
+            .collect();
         std::fs::write(dir.path().join("report.docx"), &noise).unwrap();
-        std::fs::rename(dir.path().join("report.docx"), dir.path().join("report.docx.locked")).unwrap();
+        std::fs::rename(
+            dir.path().join("report.docx"),
+            dir.path().join("report.docx.locked"),
+        )
+        .unwrap();
 
         let mut saw_write = false;
         let mut saw_rename = false;

@@ -579,8 +579,8 @@ pub async fn run(options: Options) -> Result<()> {
     }
     // Planted before the sensors start, so the daemon's own writes are never
     // mistaken for a program touching the bait.
-    let decoy_note = (!simulate && engine.rules().decoys)
-        .then(|| start_decoys(&mut engine, &state, &watch));
+    let decoy_note =
+        (!simulate && engine.rules().decoys).then(|| start_decoys(&mut engine, &state, &watch));
     let sensors = if simulate {
         simulate_background(sender.clone(), stop.clone());
         vec!["simulator (synthetic events only)".to_string()]

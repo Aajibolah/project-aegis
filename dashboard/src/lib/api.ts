@@ -48,6 +48,13 @@ export interface Incident {
   log: string[]
 }
 
+export interface Approval {
+  path: string
+  sha256: string | null
+  incident_id: string
+  approved_at: number
+}
+
 export interface Process {
   pid: number
   binary: string

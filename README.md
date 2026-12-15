@@ -60,6 +60,8 @@ The API and dashboard listen on loopback only. For a remote machine use an SSH t
 
 At its first anomalous event a process is moved into a cgroup of its own, so children it starts later, even detached ones, are contained with it. Programs on the exempt list are skipped only by full path, only while root owns them and nobody else can replace them, and optionally only while their SHA-256 matches. Incidents record the user, session, cgroup and container of the process.
 
+A false alarm can be turned into a lasting exception from the dashboard: **Approve program** on the incident shows a command to run where the operator key is kept (`aegisd sign-exempt`), and the signed result is pasted back. The program is then ignored while its file still matches the hash taken at approval. Shells and scripting languages cannot be approved, and neither can files a normal user could replace. **Watch again** withdraws an approval.
+
 Each model first learns from 2,000 benign samples and contains nothing until then.
 
 ## Releasing a contained process

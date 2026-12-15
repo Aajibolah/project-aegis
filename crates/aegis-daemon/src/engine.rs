@@ -16,7 +16,7 @@ use dashmap::DashMap;
 use rand::{rngs::OsRng, RngCore};
 use serde::{Deserialize, Serialize};
 
-use crate::exempt::Exemptions;
+use crate::exempt::{ApproveError, Exemptions};
 
 const EVENT_LOG: usize = 500;
 const IDLE_EVICT_MS: u64 = 10 * 60 * 1000;
@@ -133,6 +133,31 @@ pub enum UnlockError {
     Release(String),
 }
 
+#[derive(Debug, thiserror::Error)]
+pub enum ApproveFailure {
+    #[error("no incident with that id")]
+    UnknownIncident,
+    #[error("this incident is not about a program")]
+    NotAProgram,
+    #[error(transparent)]
+    Token(#[from] TokenError),
+    #[error(transparent)]
+    Program(#[from] ApproveError),
+    #[error("release failed: {0}")]
+    Release(String),
+}
+
+/// A program an operator approved as safe, with the signed token to prove it.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct Approval {
+    pub path: PathBuf,
+    /// Hash of the file when it was approved; a changed file loses the approval.
+    pub sha256: Option<String>,
+    /// The incident that led to it.
+    pub incident_id: String,
+    pub approved_at: u64,
+}
+
 pub struct EngineConfig {
     pub rules: Rules,
     pub mode: Mode,
@@ -158,6 +183,8 @@ pub struct Engine {
     pub nonces: UsedNonces,
     records: VecDeque<Record>,
     exemptions: Exemptions,
+    /// Programs approved from the dashboard, kept across restarts.
+    approvals: Vec<Approval>,
     /// Processes given a group of their own at their first anomaly.
     prepared: HashSet<ProcessKey>,
     pub events_total: u64,
@@ -194,6 +221,7 @@ impl Engine {
             nonces: UsedNonces::default(),
             records: VecDeque::new(),
             exemptions,
+            approvals: Vec::new(),
             prepared: HashSet::new(),
             events_total: 0,
             exempt_events: 0,
@@ -459,19 +487,26 @@ impl Engine {
     /// Releases an incident on the strength of a signed token.
     pub fn unlock(&mut self, token: &UnlockToken, now: u64) -> Result<Incident, UnlockError> {
         let request = token.verify(&self.config.operator_key, &self.config.machine_id, now)?;
-        let incident = self
-            .incidents
+        self.incidents
             .get(&request.incident_id)
             .filter(|i| i.is_open())
             .ok_or(UnlockError::UnknownIncident)?;
-        let (key, status, kind) = (incident.process, incident.status, incident.kind);
         self.nonces.consume(&request, now)?;
         self.dirty = true;
+        self.release(
+            &request.incident_id,
+            now,
+            "released by signed operator token",
+        )
+        .map_err(UnlockError::Release)
+    }
+
+    /// Lets an open incident's process go. Callers have checked authority.
+    fn release(&mut self, id: &str, now: u64, note: &str) -> Result<Incident, String> {
+        let incident = &self.incidents[id];
+        let (key, status, kind) = (incident.process, incident.status, incident.kind);
         if kind == IncidentKind::SensorBlind {
-            let incident = self
-                .incidents
-                .get_mut(&request.incident_id)
-                .expect("checked above");
+            let incident = self.incidents.get_mut(id).expect("checked by the caller");
             incident.status = IncidentStatus::Released;
             incident.updated_at = now;
             push_log(incident, "acknowledged by signed operator token".into());
@@ -483,13 +518,13 @@ impl Engine {
         {
             match self.responder.release(key) {
                 Ok(()) | Err(aegis_platform::PlatformError::Gone(_)) => {}
-                Err(e) => return Err(UnlockError::Release(e.to_string())),
+                Err(e) => return Err(e.to_string()),
             }
             self.prepared.remove(&key);
         } else if status == IncidentStatus::Contained {
-            return Err(UnlockError::Release(
+            return Err(
                 "containment is active; restart the daemon with --enforce to release it".into(),
-            ));
+            );
         }
         if self.prepared.remove(&key) && self.config.mode == Mode::Enforce {
             if let Err(e) = self.responder.forget(key) {
@@ -502,14 +537,92 @@ impl Engine {
             t.view.streak = 0;
             t.view.tier = ThreatTier::Clean;
         }
-        let incident = self
-            .incidents
-            .get_mut(&request.incident_id)
-            .expect("checked above");
+        let incident = self.incidents.get_mut(id).expect("checked by the caller");
         incident.status = IncidentStatus::Released;
         incident.updated_at = now;
-        push_log(incident, "released by signed operator token".into());
+        push_log(incident, note.into());
         Ok(incident.clone())
+    }
+
+    /// Approves the program behind an incident as safe, on the strength of a
+    /// token signed for that purpose. Its file is pinned by hash, every open
+    /// incident from the same program is released, and its events are ignored
+    /// from now on.
+    pub fn approve(&mut self, token: &UnlockToken, now: u64) -> Result<Approval, ApproveFailure> {
+        let request =
+            token.verify_exempt(&self.config.operator_key, &self.config.machine_id, now)?;
+        let incident = self
+            .incidents
+            .get(&request.incident_id)
+            .ok_or(ApproveFailure::UnknownIncident)?;
+        if incident.kind != IncidentKind::Process {
+            return Err(ApproveFailure::NotAProgram);
+        }
+        let path = incident.binary.clone();
+        let sha256 = self.exemptions.approvable(&path)?;
+        // Free the processes first: if that fails, nothing has been approved.
+        let open: Vec<String> = self
+            .incidents
+            .values()
+            .filter(|i| i.is_open() && i.kind == IncidentKind::Process && i.binary == path)
+            .map(|i| i.id.clone())
+            .collect();
+        for id in &open {
+            self.release(
+                id,
+                now,
+                "released: the program was approved by a signed operator token",
+            )
+            .map_err(ApproveFailure::Release)?;
+        }
+        self.nonces.consume(&request, now)?;
+        let approval = Approval {
+            path,
+            sha256,
+            incident_id: request.incident_id,
+            approved_at: now,
+        };
+        self.apply(&approval);
+        self.dirty = true;
+        Ok(approval)
+    }
+
+    fn apply(&mut self, approval: &Approval) {
+        self.exemptions.add(&aegis_core::Exempt {
+            path: approval.path.clone(),
+            sha256: approval.sha256.clone(),
+        });
+        self.approvals.retain(|a| a.path != approval.path);
+        self.approvals.push(approval.clone());
+    }
+
+    /// Reloads approvals saved by an earlier run.
+    pub fn restore_approvals(&mut self, saved: Vec<Approval>) {
+        for approval in &saved {
+            self.apply(approval);
+        }
+    }
+
+    pub fn approvals(&self) -> &[Approval] {
+        &self.approvals
+    }
+
+    /// Withdraws an approval. This only makes Aegis stricter, so the dashboard
+    /// token is enough and no signature is needed. Exemptions that come from
+    /// the rules file are not touched.
+    pub fn revoke(&mut self, path: &std::path::Path) -> bool {
+        let before = self.approvals.len();
+        self.approvals.retain(|a| a.path != path);
+        let removed = self.approvals.len() != before;
+        if removed {
+            self.exemptions.remove(path);
+            // The rules file may list the same path; it still applies.
+            if let Some(e) = self.config.rules.exempt.iter().find(|e| e.path == path) {
+                self.exemptions.add(e);
+            }
+            self.dirty = true;
+        }
+        removed
     }
 
     fn evict(&mut self, now_ms: u64) {
@@ -710,6 +823,64 @@ pub(crate) mod tests {
         // A released process is not immediately re-contained.
         let record = engine.handle(events.last().unwrap()).unwrap();
         assert_eq!(record.tier, ThreatTier::Clean);
+    }
+
+    #[test]
+    fn a_signed_approval_frees_and_then_ignores_the_program() {
+        let keys = OperatorKeys::generate();
+        let (mut engine, now) = trained(Mode::Enforce, Arc::default(), &keys, 9);
+        let events = scenario(Scenario::Ransomware, now + 1000);
+        events.iter().for_each(|e| {
+            engine.handle(e);
+        });
+        let id = engine.incidents()[0].id.clone();
+        let binary = engine.incidents()[0].binary.clone();
+
+        // A release token is not an approval, and a forged approval is nothing.
+        let unlock = UnlockToken::issue(&keys.signing, &id, "host", 500, 60);
+        assert!(matches!(
+            engine.approve(&unlock, 500),
+            Err(ApproveFailure::Token(TokenError::BadSignature))
+        ));
+        let forged =
+            UnlockToken::issue_exempt(&OperatorKeys::generate().signing, &id, "host", 500, 60);
+        assert!(engine.approve(&forged, 500).is_err());
+        assert!(engine.approvals().is_empty());
+
+        let token = UnlockToken::issue_exempt(&keys.signing, &id, "host", 500, 60);
+        let approval = engine.approve(&token, 500).unwrap();
+        assert_eq!(approval.path, binary);
+        assert_eq!(engine.incidents()[0].status, IncidentStatus::Released);
+        // Nothing from that program is scored any more.
+        assert!(engine.handle(events.last().unwrap()).is_none());
+        // The same token cannot be used twice.
+        assert!(matches!(
+            engine.approve(&token, 501),
+            Err(ApproveFailure::Token(TokenError::Replayed))
+        ));
+
+        // Withdrawing it makes the program count again.
+        assert!(engine.revoke(&binary));
+        assert!(!engine.revoke(&binary));
+        assert!(engine.handle(events.last().unwrap()).is_some());
+    }
+
+    #[test]
+    fn approvals_survive_a_restart() {
+        let keys = OperatorKeys::generate();
+        let (mut first, now) = trained(Mode::Enforce, Arc::default(), &keys, 9);
+        let events = scenario(Scenario::Ransomware, now + 1000);
+        events.iter().for_each(|e| {
+            first.handle(e);
+        });
+        let id = first.incidents()[0].id.clone();
+        let token = UnlockToken::issue_exempt(&keys.signing, &id, "host", 500, 60);
+        first.approve(&token, 500).unwrap();
+
+        let (mut second, _) = trained(Mode::Enforce, Arc::default(), &keys, 9);
+        assert!(second.handle(events.last().unwrap()).is_some());
+        second.restore_approvals(first.approvals().to_vec());
+        assert!(second.handle(events.last().unwrap()).is_none());
     }
 
     #[test]

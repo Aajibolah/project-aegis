@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react"
-import { ApiError, request, type EventRecord, type Incident, type Process, type Status } from "./api"
+import { ApiError, request, type Approval, type EventRecord, type Incident, type Process, type Status } from "./api"
 
 const KEEP = 60
 
@@ -8,6 +8,7 @@ export interface Snapshot {
   processes: Process[]
   incidents: Incident[]
   events: EventRecord[]
+  approved: Approval[]
 }
 
 /** Polls the daemon once a second, never overlapping requests. */
@@ -36,17 +37,18 @@ export function useDaemon(token: string, onUnauthorized: () => void) {
           cursor.current = { seq: 0, events: [], uptime: 0 }
         }
         cursor.current.uptime = status.uptime_secs
-        const [processes, incidents, fresh] = await Promise.all([
+        const [processes, incidents, fresh, exemptions] = await Promise.all([
           request<Process[]>(token, "/processes"),
           request<Incident[]>(token, "/incidents"),
           request<EventRecord[]>(token, `/events?after=${cursor.current.seq}`),
+          request<{ approved: Approval[] }>(token, "/exemptions"),
         ])
         if (stopped) return
         if (fresh.length) {
           cursor.current.seq = fresh[fresh.length - 1].seq
           cursor.current.events = [...fresh.reverse(), ...cursor.current.events].slice(0, KEEP)
         }
-        setData({ status, processes, incidents, events: cursor.current.events })
+        setData({ status, processes, incidents, events: cursor.current.events, approved: exemptions.approved })
         setError(null)
       } catch (e) {
         if (stopped) return

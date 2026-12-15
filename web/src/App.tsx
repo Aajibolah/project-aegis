@@ -31,7 +31,7 @@ const guardrails = [
 
 const faq = [
   ["Can I run it today?", "As an early preview, version 0.4.0. Try simulate mode anywhere, or run it in dry run on Linux. It has not been proven against real malware, so do not rely on it for protection."],
-  ["Do you host anything?", "No. The daemon runs and decides on your own machine. There is no Aegis cloud, account or telemetry endpoint. It only sends something out if you set up alerts or a fleet server yourself. Opt-in telemetry is planned for 0.5.0: off by default, counters only, and it shows you exactly what it would send."],
+  ["Do you host anything?", "No. The daemon runs and decides on your own machine. There is no Aegis cloud, account or telemetry endpoint. It only sends something out if you set up alerts or a fleet server yourself. Opt-in telemetry is built for the next release: off by default, counters only, and `aegisd telemetry show` prints exactly what it would send."],
   ["Who holds the keys?", "You do. Make them on your own computer with aegisd keygen and copy only the two public files to the protected machine."],
   ["Upgrading from 0.1.0?", "Read the migration notes first. New keys are made off the machine, exemptions now use full paths, and the learned baseline starts again. Upgrading from 0.2.x or 0.3.x needs nothing."],
   ["Does it work on Windows and macOS?", "On Windows as a detection-only agent: it sees file changes but not which program made them, and cannot stop anything. The macOS version is not verified yet. Linux is the only platform with real enforcement."],

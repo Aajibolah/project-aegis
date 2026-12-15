@@ -113,6 +113,15 @@ enum AuditAction {
 }
 
 #[derive(Subcommand)]
+enum TelemetryAction {
+    /// Print the message in full, and say whether anything is being sent.
+    Show {
+        #[arg(long)]
+        rules: Option<PathBuf>,
+    },
+}
+
+#[derive(Subcommand)]
 enum DecoyAction {
     /// List the bait files and whether each is still in place.
     List,
@@ -238,6 +247,11 @@ enum Command {
     Decoys {
         #[command(subcommand)]
         action: DecoyAction,
+    },
+    /// Anonymous counters (off by default). Shows exactly what would be sent.
+    Telemetry {
+        #[command(subcommand)]
+        action: TelemetryAction,
     },
     /// Safe copies taken by the inline guard, for undoing damage.
     Vault {
@@ -572,6 +586,25 @@ fn audit(state: &StateDir, action: AuditAction) -> Result<()> {
     Ok(())
 }
 
+fn telemetry_show(rules: Option<&Path>) -> Result<()> {
+    let rules = load_rules(rules)?;
+    rules.validate()?;
+    let t = &rules.telemetry;
+    if t.enabled {
+        println!(
+            "Telemetry is ON: a message like this goes to {} every {} hour(s).",
+            t.endpoint.as_deref().unwrap_or("(no endpoint)"),
+            t.interval_hours
+        );
+    } else {
+        println!("Telemetry is OFF. Nothing is sent. If you turn it on, a message like this would go out:");
+    }
+    let example = aegis_daemon::telemetry::sample("dry_run", 86_400, 12_345, [2, 0, 0, 1]);
+    println!("{}", serde_json::to_string_pretty(&example)?);
+    println!("The numbers above are an example. The live message is at GET /api/telemetry on the dashboard port.");
+    Ok(())
+}
+
 fn notify_test(rules: &Path) -> Result<()> {
     let rules = load_rules(Some(rules))?;
     rules.validate()?;
@@ -808,6 +841,9 @@ async fn main() -> Result<()> {
         Command::Decoys { action } => decoys(&state, action)?,
         Command::Audit { action } => audit(&state, action)?,
         Command::NotifyTest { rules } => notify_test(&rules)?,
+        Command::Telemetry { action } => match action {
+            TelemetryAction::Show { rules } => telemetry_show(rules.as_deref())?,
+        },
         Command::Status(server) => {
             println!(
                 "{}",

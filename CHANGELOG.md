@@ -1,5 +1,9 @@
 # Changelog
 
+## 2026-12-15 WCAST: opt-in telemetry (unreleased)
+
+- **Telemetry**, off by default. Set `[telemetry] enabled = true` and an `endpoint` (your own collector) in the rules; the daemon then posts counters every `interval_hours` (default 24). The message has the version, platform, mode, uptime, event total and incident counts by tier, and nothing else. `aegisd telemetry show` prints it, and `GET /api/telemetry` shows the live one. Signed policy cannot turn it on or off.
+
 ## 2026-12-15 WCAST: Windows detection agent, macOS unverified (unreleased)
 
 - On Windows and macOS `aegisd daemon --watch FOLDER` now runs, using the system's file change notifications (`notify`). Events carry real entropy, magic-number and rename information, and feed the same scoring, decoys, alerts and fleet reporting. They cannot name the program, so everything is attributed to "host activity"; nothing can be contained, so it is dry run only. Tested on Windows with real file changes.

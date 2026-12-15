@@ -158,6 +158,15 @@ async fn status(State(app): State<App>) -> Response {
     .into_response()
 }
 
+/// What telemetry would send, shown whether or not it is turned on.
+async fn telemetry_preview(State(app): State<App>) -> Response {
+    Json(json!({
+        "enabled": app.engine().rules().telemetry.enabled,
+        "message": crate::telemetry::report(&app),
+    }))
+    .into_response()
+}
+
 async fn processes(State(app): State<App>) -> Response {
     Json(app.engine().processes(50)).into_response()
 }
@@ -382,6 +391,7 @@ async fn asset(uri: Uri) -> Response {
 pub fn router(app: App) -> Router {
     let api = Router::new()
         .route("/status", get(status))
+        .route("/telemetry", get(telemetry_preview))
         .route("/processes", get(processes))
         .route("/incidents", get(incidents))
         .route("/incidents/{id}/unlock", post(unlock))

@@ -109,6 +109,7 @@ function Simulator({ token }: { token: string }) {
           ["egress", "Broke its egress list"],
           ["command", "Risky command run"],
           ["dns-tunnel", "DNS tunnelling"],
+          ["ssh-guessing", "SSH password guessing"],
         ].map(([id, label]) => (
           <Button key={id} size="sm" variant="secondary" onClick={() => run(id)}>
             {label}

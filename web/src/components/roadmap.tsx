@@ -18,57 +18,57 @@ const milestones: Milestone[] = [
     stage: "passed",
     tag: "0.1.0",
     date: "Dec 5, 2026",
-    title: "First preview",
-    points: ["Linux file and network watching", "Scoring, optional containment, signed release", "Local dashboard and simulate mode"],
+    title: "Initial preview",
+    points: ["Linux file and network sensors", "Behavioural scoring with optional containment", "Signed release, local dashboard, simulation mode"],
   },
   {
     stage: "passed",
     tag: "0.2.0",
     date: "Dec 14, 2026",
-    title: "Fixes from the first review",
-    points: ["Full-path exemptions and beacons on port 443", "Freezing a program cannot be undone by a signal", "Keys made off the protected machine"],
+    title: "Detection and containment hardening",
+    points: ["Full-path exemptions and HTTPS beacon detection", "Signal-resistant process freezing", "Off-host operator keys"],
   },
   {
     stage: "passed",
     tag: "0.2.1",
     date: "Dec 15, 2026",
-    title: "False-alarm tools",
-    points: ["Approve program button, pinned by hash", "Folder exceptions"],
+    title: "False positive handling",
+    points: ["Hash-pinned program approval", "Folder exceptions"],
   },
   {
     stage: "passed",
     tag: "0.3.0",
     date: "Dec 15, 2026",
-    title: "Acts before damage",
-    points: ["Inline guard and vault of safe copies", "Signed saved state", "Documentation site"],
+    title: "Inline protection",
+    points: ["Inline guard with a recovery vault", "Signed persistent state", "Documentation site"],
   },
   {
     stage: "current",
     tag: "0.4.0",
-    date: "Dec 2026",
-    title: "Wider detection, many machines",
-    points: ["Decoy files and other warning signs", "Egress lists and DNS watch", "Alerts, audit log, hardware keys", "Fleet server with signed policy", "Test harness, Windows detection agent"],
+    date: "Dec 15, 2026",
+    title: "Broader detection and fleet management",
+    points: ["Decoy, lineage, backup and persistence signals", "Egress policies and DNS analysis", "Alerting, audit log, hardware-backed signing", "Fleet server with operator-signed policy", "Evaluation harness and Windows detection agent"],
   },
   {
     stage: "upcoming",
-    tag: "Next",
-    date: "0.5.0",
-    title: "Quiet watching",
-    points: ["Week-long runs on real machines, then fixes", "Opt-in telemetry (built): off by default, counters only", "Risky command lines on Linux (built)", "Fleet web page (built)"],
+    tag: "0.5.0",
+    date: "In development",
+    title: "Host visibility and operations",
+    points: ["Command-line and SSH authentication monitoring", "Fleet web console", "Opt-in, aggregate-only telemetry", "Multi-week validation on production hosts"],
   },
   {
     stage: "upcoming",
-    tag: "Then",
-    date: "After that",
-    title: "Proven and deeper",
-    points: ["Tests against realistic attacks", "eBPF sensors, copy-on-write snapshots", "TPM sealing tried on real hardware", "TLS fingerprints, built-in OIDC sign-in"],
+    tag: "Planned",
+    date: "Not yet scheduled",
+    title: "Depth and validation",
+    points: ["Testing against real-world attack samples", "eBPF sensors and copy-on-write snapshots", "TPM-sealed keys, TLS fingerprinting, native OIDC"],
   },
   {
     stage: "upcoming",
-    tag: "Later",
-    date: "Needs outside help",
-    title: "Reach and trust",
-    points: ["Stopping programs on Windows and macOS", "Package repositories", "An outside security audit"],
+    tag: "Under evaluation",
+    date: "Requires external support",
+    title: "Platform reach and assurance",
+    points: ["Containment on Windows and macOS", "Distribution package repositories", "Independent security audit"],
   },
 ]
 
@@ -102,7 +102,7 @@ function Item({ m, index }: { m: Milestone; index: number }) {
         <div className="flex flex-wrap items-baseline gap-x-3 gap-y-0.5">
           <span className={cn("font-mono text-sm font-medium", m.stage !== "upcoming" && "text-signal")}>{m.tag}</span>
           <span className="font-mono text-xs text-muted-foreground">{m.date}</span>
-          {m.stage === "current" && <span className="rounded-full border border-signal/50 px-2 py-0.5 font-mono text-[11px] text-signal">current</span>}
+          {m.stage === "current" && <span className="rounded-full border border-signal/50 px-2 py-0.5 font-mono text-[11px] text-signal">latest release</span>}
         </div>
         <h3 className="mt-1 font-medium">{m.title}</h3>
         <ul className="mt-1.5 space-y-0.5 text-sm text-muted-foreground">
@@ -118,12 +118,9 @@ function Item({ m, index }: { m: Milestone; index: number }) {
 /** A timeline of what has shipped and what is next. The rail fills in as it scrolls into view. */
 export function Roadmap() {
   const [ref, shown] = useInView<HTMLDivElement>({ once: true, threshold: 0.08 })
-  const passed = milestones.filter((m) => m.stage === "passed").length + 1
   return (
     <div ref={ref} data-shown={shown} className="tl max-w-2xl">
-      <p className="tl-count mb-6 text-sm text-muted-foreground">
-        <span className="font-mono text-foreground">{passed}</span> releases shipped. The line below fills as you go from the first preview to what is still ahead.
-      </p>
+      <p className="mb-6 text-sm text-muted-foreground">Released versions, work in development and planned capabilities.</p>
       <div className="relative">
         <span aria-hidden className="absolute top-3 bottom-3 left-[13px] w-0.5 bg-border" />
         <span aria-hidden className="tl-fill absolute top-3 bottom-3 left-[13px] w-0.5 bg-signal" />

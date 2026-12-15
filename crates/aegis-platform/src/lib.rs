@@ -113,6 +113,19 @@ pub fn start_dns(sender: SyncSender<(String, u64)>) -> Result<String, PlatformEr
     }
 }
 
+/// Follows the SSH server's log. Linux only; needs permission to read it.
+pub fn start_ssh(sender: SyncSender<String>) -> Result<String, PlatformError> {
+    #[cfg(target_os = "linux")]
+    {
+        linux::start_ssh(sender)
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = sender;
+        Err(PlatformError::Unsupported("SSH log monitoring"))
+    }
+}
+
 /// The enforcing responder for this platform.
 pub fn system_responder() -> Result<Arc<dyn Responder>, PlatformError> {
     #[cfg(target_os = "linux")]

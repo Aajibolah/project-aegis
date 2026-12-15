@@ -339,6 +339,25 @@ async fn simulate(State(app): State<App>, Path(name): Path<String>) -> Response 
         });
         return (StatusCode::ACCEPTED, Json(json!({ "started": name }))).into_response();
     }
+    if name == "ssh-guessing" {
+        // Login findings come from sshd's log lines, not process events.
+        let app = app.clone();
+        tokio::spawn(async move {
+            let line = |what: &str| {
+                format!("Jan  1 00:00:00 demo sshd[4242]: {what} from 203.0.113.66 port 50000 ssh2")
+            };
+            for _ in 0..14 {
+                app.engine().ssh_line(
+                    &line("Failed password for invalid user admin"),
+                    crate::unix_ms(),
+                );
+                tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+            }
+            app.engine()
+                .ssh_line(&line("Accepted password for demo"), crate::unix_ms());
+        });
+        return (StatusCode::ACCEPTED, Json(json!({ "started": name }))).into_response();
+    }
     let Some(kind) = Scenario::parse(&name) else {
         return error(StatusCode::NOT_FOUND, "unknown scenario");
     };

@@ -1,5 +1,5 @@
-import { BadgeCheck, Check, Copy, LockOpen, ShieldCheck, Undo2 } from "lucide-react"
-import { useState, type FormEvent, type ReactNode } from "react"
+import { BadgeCheck, Check, Copy, History, LockOpen, ShieldCheck, Undo2 } from "lucide-react"
+import { useEffect, useState, type FormEvent, type ReactNode } from "react"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Card } from "@/components/ui/card"
@@ -197,6 +197,34 @@ export function Approved({ approved, token, onChanged }: { approved: Approval[];
   )
 }
 
+/** Shows only when the guard saved copies before this program was stopped. */
+function RestoreCopies({ incident, token }: { incident: Incident; token: string }) {
+  const [files, setFiles] = useState(0)
+  const [note, setNote] = useState<string | null>(null)
+  useEffect(() => {
+    request<{ files: number }>(token, `/incidents/${incident.id}/vault`)
+      .then((v) => setFiles(v.files))
+      .catch(() => setFiles(0))
+  }, [incident.id, incident.updated_at, token])
+  if (!files && !note) return null
+  const restore = async () => {
+    try {
+      const r = await request<{ restored: number; folder: string }>(token, `/incidents/${incident.id}/restore`, undefined, "POST")
+      setNote(`Copied ${r.restored} file(s) to ${r.folder}. Look them over, then copy back what you want.`)
+    } catch (e) {
+      setNote(e instanceof Error ? e.message : "Could not restore.")
+    }
+  }
+  return (
+    <>
+      <Button size="sm" variant="outline" onClick={restore}>
+        <History /> Restore {files} saved file{files === 1 ? "" : "s"}
+      </Button>
+      {note && <p className="basis-full font-mono text-xs break-all text-muted-foreground">{note}</p>}
+    </>
+  )
+}
+
 export function Incidents({ incidents, approved, ...rest }: Props) {
   if (!incidents.length) {
     return (
@@ -213,7 +241,7 @@ export function Incidents({ incidents, approved, ...rest }: Props) {
           <Card className={cn("gap-3 px-5 py-4 transition-opacity duration-200", i.status === "released" && "opacity-55")}>
             <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
               <span className={cn("size-2 rounded-full", tiers[i.tier].bg)} />
-              <span className="font-mono text-sm">{i.kind === "sensor_blind" ? "Sensors dropped events" : i.kind === "integrity" ? "Saved state failed its check" : baseName(i.binary)}</span>
+              <span className="font-mono text-sm">{i.kind === "sensor_blind" ? "Sensors dropped events" : i.kind === "integrity" ? "Saved state failed its check" : i.kind === "dns" ? "Suspicious DNS lookups" : baseName(i.binary)}</span>
               {i.kind === "process" && <span className="font-mono text-xs text-muted-foreground">pid {i.process.pid}</span>}
               {i.identity?.uid != null && <span className="font-mono text-xs text-muted-foreground">uid {i.identity.uid}</span>}
               {i.identity?.container && <span className="font-mono text-xs text-muted-foreground">container {i.identity.container.slice(0, 12)}</span>}
@@ -225,6 +253,7 @@ export function Incidents({ incidents, approved, ...rest }: Props) {
               </Badge>
               <span className="ml-auto font-mono text-xs text-muted-foreground">score {i.score.toFixed(2)}</span>
               {i.kind === "process" && !approved.some((a) => a.path === i.binary) && <Approve incident={i} {...rest} />}
+              {i.kind === "process" && <RestoreCopies incident={i} token={rest.token} />}
               {i.status !== "released" && <Release incident={i} {...rest} />}
             </div>
             <p className="font-mono text-xs break-all text-muted-foreground">

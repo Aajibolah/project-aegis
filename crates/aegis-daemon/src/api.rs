@@ -44,6 +44,8 @@ pub struct Shared {
     /// Unix milliseconds of the engine loop's last pass. It passes at least
     /// every 200 ms, so an old value means the engine is stuck.
     pub tick: AtomicU64,
+    /// Where the vault and restored copies live. `None` in a demo.
+    pub state_dir: Option<std::path::PathBuf>,
 }
 
 /// How long the engine may go without a pass before it is reported stuck.
@@ -201,6 +203,64 @@ async fn unlock(
     }
 }
 
+fn vault_owner(app: &App, id: &str) -> Result<(aegis_platform::vault::Vault, String), Response> {
+    let dir = app.state_dir.as_ref().ok_or_else(|| {
+        error(
+            StatusCode::NOT_IMPLEMENTED,
+            "there is no vault in this mode",
+        )
+    })?;
+    let process = app
+        .engine()
+        .incidents()
+        .into_iter()
+        .find(|i| i.id == id)
+        .map(|i| i.process)
+        .ok_or_else(|| error(StatusCode::NOT_FOUND, "no such incident"))?;
+    let vault = aegis_platform::vault::Vault::open(&dir.join("vault"), u64::MAX, u64::MAX)
+        .map_err(|e| error(StatusCode::INTERNAL_SERVER_ERROR, e))?;
+    Ok((vault, aegis_platform::vault::owner(&process)))
+}
+
+/// How many safe copies the guard took before this incident's program was stopped.
+async fn vault_info(State(app): State<App>, Path(id): Path<String>) -> Response {
+    let (vault, owner) = match vault_owner(&app, &id) {
+        Ok(v) => v,
+        Err(r) => return r,
+    };
+    let entries = vault.entries(&owner).unwrap_or_default();
+    Json(json!({
+        "files": entries.len(),
+        "bytes": entries.iter().map(|e| e.size).sum::<u64>(),
+    }))
+    .into_response()
+}
+
+/// One click: copies the saved files under `restored/<incident>` in the state
+/// folder, keeping their paths, so they can be looked at first. Putting them
+/// back over the originals is `aegisd vault restore`, run as root, because
+/// writing over files is not something the dashboard token should do.
+async fn vault_restore(State(app): State<App>, Path(id): Path<String>) -> Response {
+    let (vault, owner) = match vault_owner(&app, &id) {
+        Ok(v) => v,
+        Err(r) => return r,
+    };
+    let target = app
+        .state_dir
+        .as_ref()
+        .expect("checked above")
+        .join("restored")
+        .join(&id);
+    match vault.restore(&owner, Some(&target)) {
+        Ok(0) => error(
+            StatusCode::NOT_FOUND,
+            "the guard saved no copies for this incident",
+        ),
+        Ok(n) => Json(json!({ "restored": n, "folder": target })).into_response(),
+        Err(e) => error(StatusCode::INTERNAL_SERVER_ERROR, e),
+    }
+}
+
 /// Approves the program behind an incident as safe. Like an unlock, it needs
 /// a token signed with the operator key, because it makes Aegis blind to that
 /// program: the API token alone must not be able to do it.
@@ -258,6 +318,18 @@ async fn simulate(State(app): State<App>, Path(name): Path<String>) -> Response 
             "the daemon is not running in simulate mode",
         );
     };
+    if name == "dns-tunnel" {
+        // DNS findings come from lookups, not process events.
+        let app = app.clone();
+        tokio::spawn(async move {
+            for i in 0..60u64 {
+                let host = format!("{:x}.t.evil-tunnel.example", 0xfeed_0000_u64 + i * 7919);
+                app.engine().dns_query(&host, crate::unix_ms());
+                tokio::time::sleep(std::time::Duration::from_millis(40)).await;
+            }
+        });
+        return (StatusCode::ACCEPTED, Json(json!({ "started": name }))).into_response();
+    }
     let Some(kind) = Scenario::parse(&name) else {
         return error(StatusCode::NOT_FOUND, "unknown scenario");
     };
@@ -314,6 +386,8 @@ pub fn router(app: App) -> Router {
         .route("/incidents", get(incidents))
         .route("/incidents/{id}/unlock", post(unlock))
         .route("/incidents/{id}/approve", post(approve))
+        .route("/incidents/{id}/vault", get(vault_info))
+        .route("/incidents/{id}/restore", post(vault_restore))
         .route("/exemptions", get(exemptions))
         .route("/exemptions/revoke", post(revoke))
         .route("/events", get(events))
@@ -353,6 +427,7 @@ mod tests {
             simulator: None,
             started: Instant::now(),
             tick: AtomicU64::new(crate::unix_ms()),
+            state_dir: None,
         };
         (Arc::new(shared), keys)
     }

@@ -24,9 +24,121 @@ use rand::{rngs::StdRng, Rng, SeedableRng};
 
 use crate::{
     api::{router, Shared},
+    audit::AuditLog,
+    decoys::Decoys,
     engine::{Approval, Engine, EngineConfig, Incident, Mode},
+    notify::{self, Notifier},
     state::{Signed, StateDir},
 };
+
+/// SSH public keys (a YubiKey's `id_ed25519_sk.pub`, for example) allowed to
+/// sign unlock and approval tokens, one per line in `operator.ssh.pub`.
+fn load_ssh_keys(state: &StateDir) -> Result<Vec<aegis_crypto::SshKey>> {
+    match std::fs::read_to_string(state.file("operator.ssh.pub")) {
+        Ok(text) => aegis_crypto::SshKey::parse_file(&text)
+            .map_err(|e| anyhow::anyhow!("operator.ssh.pub is not valid: {e}")),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Vec::new()),
+        Err(e) => Err(e.into()),
+    }
+}
+
+/// The second-opinion forest built by `aegis-bench train`.
+const DEFAULT_FOREST: &str = include_str!("../../../model/second-opinion.json");
+
+/// A `second-opinion.json` in the state folder replaces the built-in one.
+fn load_forest(state: &StateDir) -> Option<aegis_ml::forest::Forest> {
+    let text = std::fs::read_to_string(state.file("second-opinion.json"))
+        .unwrap_or_else(|_| DEFAULT_FOREST.to_string());
+    match serde_json::from_str::<aegis_ml::forest::Forest>(&text) {
+        Ok(f) if f.columns() == 6 => Some(f),
+        _ => {
+            tracing::warn!("the second-opinion model is unusable; running without it");
+            None
+        }
+    }
+}
+
+const APPLIED_POLICY: &str = "applied-policy.json";
+
+/// Checks a signed policy and applies it if it is newer than the one already
+/// in force. Returns the version now in force.
+fn apply_signed(
+    shared: &Shared,
+    state: &StateDir,
+    policy: &aegis_crypto::SignedPolicy,
+) -> Result<u64> {
+    let key = shared.engine().operator_key();
+    let body = policy.verify(&key).map_err(|e| anyhow::anyhow!("{e}"))?;
+    let current = state
+        .load_json::<aegis_crypto::SignedPolicy>(APPLIED_POLICY)?
+        .and_then(|p| p.verify(&key).ok())
+        .map_or(0, |b| b.version);
+    if body.version <= current {
+        return Ok(current);
+    }
+    let rules = Rules::from_toml(&body.rules_toml)?;
+    shared
+        .engine()
+        .apply_policy(rules)
+        .map_err(|e| anyhow::anyhow!("the policy's rules were refused: {e}"))?;
+    state.save_json(APPLIED_POLICY, policy)?;
+    tracing::info!("applied signed policy version {}", body.version);
+    Ok(body.version)
+}
+
+/// Reports in to the fleet server and picks up newer signed policy. Its own
+/// thread, so a slow server never slows detection.
+fn fleet_sync(
+    shared: Arc<Shared>,
+    state: StateDir,
+    url: String,
+    token: String,
+    stop: Arc<AtomicBool>,
+) {
+    thread::spawn(move || {
+        let url = url.trim_end_matches('/').to_string();
+        let mut waited = 60;
+        while !stop.load(Ordering::Relaxed) {
+            thread::sleep(Duration::from_secs(1));
+            waited += 1;
+            if waited < 60 {
+                continue;
+            }
+            waited = 0;
+            let applied = state
+                .load_json::<aegis_crypto::SignedPolicy>(APPLIED_POLICY)
+                .ok()
+                .flatten()
+                .and_then(|p| p.verify(&shared.engine().operator_key()).ok())
+                .map_or(0, |b| b.version);
+            let auth = format!("Bearer {token}");
+            let beat = ureq::post(&format!("{url}/fleet/heartbeat"))
+                .timeout(Duration::from_secs(10))
+                .set("Authorization", &auth)
+                .send_json(serde_json::json!({ "version": env!("CARGO_PKG_VERSION"), "policy_version": applied }));
+            if let Err(e) = beat {
+                tracing::warn!("cannot reach the fleet server: {e}");
+                continue;
+            }
+            match ureq::get(&format!("{url}/fleet/policy"))
+                .timeout(Duration::from_secs(10))
+                .set("Authorization", &auth)
+                .call()
+            {
+                Ok(r) => match r.into_json::<aegis_crypto::SignedPolicy>() {
+                    Ok(p) => {
+                        if let Err(e) = apply_signed(&shared, &state, &p) {
+                            tracing::error!("fleet policy not applied: {e:#}");
+                        }
+                    }
+                    Err(e) => tracing::error!("fleet policy unreadable: {e}"),
+                },
+                Err(ureq::Error::Status(404, _)) => {}
+                Err(e) => tracing::warn!("cannot fetch fleet policy: {e}"),
+            }
+        }
+    });
+}
 
 const INCIDENTS: &str = "incidents.json";
 const NONCES: &str = "nonces.json";
@@ -95,6 +207,62 @@ pub struct Options {
     pub listen: SocketAddr,
     /// Turn on the inline guard (needs enforce mode on Linux).
     pub guard: bool,
+    /// Read DNS lookups off the wire (Linux, root).
+    pub dns: bool,
+}
+
+const DECOYS: &str = "decoys.json";
+
+/// Places a program changes to survive a reboot, that exist on this machine.
+/// Watching them is what lets the persistence warning sign work.
+fn persistence_dirs() -> Vec<PathBuf> {
+    let mut out: Vec<PathBuf> = [
+        "/etc/cron.d",
+        "/etc/crontab",
+        "/var/spool/cron",
+        "/etc/systemd/system",
+        "/etc/rc.local",
+        "/etc/ld.so.preload",
+        "/etc/profile.d",
+        "/etc/sudoers.d",
+        "/root/.ssh",
+    ]
+    .iter()
+    .map(PathBuf::from)
+    .collect();
+    if let Ok(homes) = std::fs::read_dir("/home") {
+        out.extend(homes.flatten().map(|h| h.path().join(".ssh")));
+    }
+    out.retain(|p| p.exists());
+    out
+}
+
+/// Plants the decoys (or finds the ones from last time) and tells the engine.
+fn start_decoys(engine: &mut Engine, state: &StateDir, watch: &[PathBuf]) -> String {
+    let extra = engine.rules().decoy_folders.clone();
+    let salt = state.read_text("machine.id").unwrap_or_default();
+    let mut found = Decoys::plant(watch, &extra, &salt).unwrap_or_default();
+    // Ones from an earlier run that were moved or removed come back.
+    if let Ok(Some(old)) = state.load_json::<Vec<(PathBuf, String)>>(DECOYS) {
+        let old = Decoys::restore(old);
+        old.repair();
+        for (p, h) in old.saved() {
+            if !found.is_decoy(&p) && p.exists() {
+                found = Decoys::restore([found.saved(), vec![(p, h)]].concat());
+            }
+        }
+    }
+    found.repair();
+    if let Err(e) = state.save_json(DECOYS, &found.saved()) {
+        tracing::warn!("cannot save the decoy list: {e}");
+    }
+    let n = found.len();
+    engine.set_decoys(found);
+    if n == 0 {
+        "decoys OFF (no watched folder to plant them in)".into()
+    } else {
+        format!("decoys: {n} bait file(s); touching one suspends the program")
+    }
 }
 
 /// Trains the simulator's baseline so a demo is useful immediately.
@@ -207,13 +375,26 @@ fn persist(shared: &Shared, state: &StateDir, simulate: bool, baseline: bool) {
     }
 }
 
+/// What the engine loop hands findings to.
+struct Outputs {
+    audit: Option<AuditLog>,
+    notifier: Option<Notifier>,
+    dns_rx: Option<Receiver<(String, u64)>>,
+}
+
 fn engine_loop(
     shared: Arc<Shared>,
     events: Receiver<SecurityEvent>,
     state: StateDir,
     simulate: bool,
     stop: Arc<AtomicBool>,
+    outputs: Outputs,
 ) {
+    let Outputs {
+        mut audit,
+        notifier,
+        dns_rx,
+    } = outputs;
     let mut saved = Instant::now();
     let threshold = shared.engine().rules().dropped_events_alert;
     let mut window_start = Instant::now();
@@ -235,6 +416,28 @@ fn engine_loop(
             }
             Err(RecvTimeoutError::Timeout) => {}
             Err(RecvTimeoutError::Disconnected) => break,
+        }
+        if let Some(rx) = &dns_rx {
+            let mut taken = 0;
+            while let Ok((name, at)) = rx.try_recv() {
+                shared.engine().dns_query(&name, at);
+                taken += 1;
+                if taken >= 500 {
+                    break;
+                }
+            }
+        }
+        let notices = shared.engine().take_notices();
+        for notice in notices {
+            if let Some(log) = audit.as_mut() {
+                let detail = serde_json::to_string(&notice).unwrap_or_default();
+                if let Err(e) = log.append(notice.kind, &detail) {
+                    tracing::error!("cannot write the audit log: {e:#}");
+                }
+            }
+            if let Some(n) = &notifier {
+                n.send(notice);
+            }
         }
         let baseline = saved.elapsed() > Duration::from_secs(60);
         if baseline {
@@ -271,6 +474,7 @@ pub async fn run(options: Options) -> Result<()> {
         watch,
         listen,
         guard,
+        dns,
     } = options;
     rules.validate()?;
     if !listen.ip().is_loopback() {
@@ -283,6 +487,10 @@ pub async fn run(options: Options) -> Result<()> {
         rules: if simulate {
             Rules {
                 warmup_events: 600,
+                egress: vec![aegis_core::Egress {
+                    program: aegis_platform::simulate::SIMULATED_EGRESS_PROGRAM.into(),
+                    allow: vec!["10.0.0.0/8:443".into()],
+                }],
                 ..rules
             }
         } else {
@@ -292,6 +500,7 @@ pub async fn run(options: Options) -> Result<()> {
         tier1_blocks_network,
         machine_id: state.read_text("machine.id")?,
         operator_key: OperatorKeys::load_public(&state.file("operator.pub"))?,
+        ssh_keys: load_ssh_keys(&state)?,
         verify_exemptions: !simulate,
     };
     // In dry run and simulation nothing on the system may change.
@@ -331,6 +540,16 @@ pub async fn run(options: Options) -> Result<()> {
             engine.integrity_alert(note);
         }
     }
+    if engine.rules().second_opinion {
+        if let Some(f) = load_forest(&state) {
+            engine.set_forest(f);
+        }
+    }
+    if simulate {
+        engine.set_decoys(Decoys::from_paths(
+            aegis_platform::simulate::SIMULATED_DECOYS,
+        ));
+    }
     if mode == Mode::Enforce {
         // Tracking groups from a previous run that never led to containment.
         match responder.sweep(&engine.contained()) {
@@ -348,14 +567,36 @@ pub async fn run(options: Options) -> Result<()> {
     let (sender, receiver) = sync_channel(QUEUE);
     let dropped = Arc::new(AtomicU64::new(0));
     let stop = Arc::new(AtomicBool::new(false));
+    // Persistence places are watched by the sensors, but decoys and the guard
+    // only belong in the folders the user chose.
+    let mut sensor_watch = watch.clone();
+    if !simulate && engine.rules().persistence_watch {
+        for dir in persistence_dirs() {
+            if !sensor_watch.contains(&dir) {
+                sensor_watch.push(dir);
+            }
+        }
+    }
+    // Planted before the sensors start, so the daemon's own writes are never
+    // mistaken for a program touching the bait.
+    let decoy_note =
+        (!simulate && engine.rules().decoys).then(|| start_decoys(&mut engine, &state, &watch));
     let sensors = if simulate {
         simulate_background(sender.clone(), stop.clone());
         vec!["simulator (synthetic events only)".to_string()]
     } else {
         // Sensors ignore events caused by the daemon itself.
-        aegis_platform::start_sensors(&watch, EventSink::new(sender.clone(), dropped.clone()))?
+        aegis_platform::start_sensors(
+            &sensor_watch,
+            EventSink::new(sender.clone(), dropped.clone()),
+        )?
     };
     let mut sensors = sensors;
+    if let Some(note) = decoy_note {
+        sensors.push(note);
+    } else if simulate {
+        sensors.push("decoys: simulated bait files".into());
+    }
     if guard {
         sensors.push(start_guard(&mut engine, mode, simulate, &watch, &state));
     }
@@ -370,12 +611,80 @@ pub async fn run(options: Options) -> Result<()> {
         simulator: simulate.then_some(sender),
         started: Instant::now(),
         tick: AtomicU64::new(crate::unix_ms()),
+        state_dir: (!simulate).then(|| state.0.clone()),
     });
+    if !simulate {
+        // A policy that was applied before a restart is checked and applied again.
+        if let Ok(Some(p)) = state.load_json::<aegis_crypto::SignedPolicy>(APPLIED_POLICY) {
+            let key = shared.engine().operator_key();
+            if let Ok(body) = p.verify(&key) {
+                match Rules::from_toml(&body.rules_toml)
+                    .map_err(|e| e.to_string())
+                    .and_then(|r| shared.engine().apply_policy(r))
+                {
+                    Ok(()) => tracing::info!("signed policy version {} is in force", body.version),
+                    Err(e) => tracing::error!("the saved signed policy was not applied: {e}"),
+                }
+            } else {
+                shared.engine().integrity_alert(
+                    "the saved signed policy no longer matches the operator key and was ignored"
+                        .into(),
+                );
+            }
+        }
+        let n = shared.engine().rules().notify.clone();
+        if let (Some(url), Some(token)) = (n.fleet_url, n.fleet_token) {
+            fleet_sync(shared.clone(), state.clone(), url, token, stop.clone());
+        }
+    }
+    let (dns_tx, dns_rx) = sync_channel::<(String, u64)>(4096);
+    let dns_rx = if dns && !simulate && shared.engine().rules().dns_burst > 0 {
+        match aegis_platform::start_dns(dns_tx) {
+            Ok(_) => Some(dns_rx),
+            Err(e) => {
+                tracing::warn!("DNS watching is off: {e}");
+                None
+            }
+        }
+    } else {
+        None
+    };
+    let (audit, notifier) = if simulate {
+        (None, None)
+    } else {
+        let mut log = match AuditLog::open(&state) {
+            Ok(l) => Some(l),
+            Err(e) => {
+                tracing::error!("the audit log is off: {e:#}");
+                None
+            }
+        };
+        if let Some(l) = log.as_mut() {
+            let _ = l.append(
+                "daemon_started",
+                &format!("version {}, mode {mode:?}", env!("CARGO_PKG_VERSION")),
+            );
+        }
+        (log, notify::start(shared.engine().rules().notify.clone()))
+    };
     let worker = {
         let (shared, state, stop) = (shared.clone(), state.clone(), stop.clone());
         thread::Builder::new()
             .name("aegis-engine".into())
-            .spawn(move || engine_loop(shared, receiver, state, simulate, stop))?
+            .spawn(move || {
+                engine_loop(
+                    shared,
+                    receiver,
+                    state,
+                    simulate,
+                    stop,
+                    Outputs {
+                        audit,
+                        notifier,
+                        dns_rx,
+                    },
+                )
+            })?
     };
     tracing::info!(?mode, "dashboard and API on http://{listen}");
     let served = axum::serve(listener, router(shared))

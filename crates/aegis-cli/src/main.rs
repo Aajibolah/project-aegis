@@ -46,6 +46,81 @@ struct Server {
 }
 
 #[derive(Subcommand)]
+enum FleetAction {
+    /// Prepare a folder for the fleet server: copies the operator's public key
+    /// and writes `fleet.toml` with a fresh admin and viewer token.
+    Init {
+        /// The operator.pub file (the public half only).
+        #[arg(long)]
+        operator_pub: PathBuf,
+        /// Names of the machines that will report. Each gets its own token.
+        #[arg(long)]
+        agent: Vec<String>,
+    },
+    /// Run the server. It speaks plain HTTP: keep it on loopback behind a TLS proxy.
+    Serve {
+        #[arg(long, default_value = "127.0.0.1:7900")]
+        listen: SocketAddr,
+        /// Allow a non-loopback address (only if the network in front is encrypted).
+        #[arg(long)]
+        allow_remote: bool,
+    },
+    /// Show machines and recent alerts from a running server.
+    Status {
+        #[arg(long)]
+        url: String,
+        /// A viewer or admin token.
+        #[arg(long)]
+        token: String,
+    },
+    /// Publish a signed policy file to the server.
+    Publish {
+        #[arg(long)]
+        url: String,
+        /// An admin token.
+        #[arg(long)]
+        token: String,
+        /// Output of `aegisd policy sign`.
+        #[arg(long)]
+        policy: PathBuf,
+    },
+}
+
+#[derive(Subcommand)]
+enum SshKeyAction {
+    /// Allow an SSH public key (a `.pub` file) to sign unlock and approval tokens.
+    Add {
+        #[arg(long)]
+        pub_file: PathBuf,
+    },
+    /// List the allowed SSH keys.
+    List,
+}
+
+#[derive(Subcommand)]
+enum AuditAction {
+    /// Check the whole chain. Exit code 1 if anything was changed.
+    Verify {
+        /// The checksum a previous `verify` printed. Catches entries cut off the end.
+        #[arg(long)]
+        expect_last: Option<String>,
+    },
+    /// Print the last entries.
+    Show {
+        #[arg(long, default_value_t = 20)]
+        last: usize,
+    },
+}
+
+#[derive(Subcommand)]
+enum DecoyAction {
+    /// List the bait files and whether each is still in place.
+    List,
+    /// Delete the bait files this daemon planted (only ones still unchanged).
+    Remove,
+}
+
+#[derive(Subcommand)]
 enum VaultAction {
     /// List programs that have copies, and how many files each saved.
     List,
@@ -118,8 +193,51 @@ enum Command {
         /// Adds a short wait to every file open under --watch folders.
         #[arg(long)]
         guard: bool,
+        /// Plant bait files in the --watch folders. Nothing legitimate touches
+        /// them, so a program that does is suspended at once.
+        #[arg(long)]
+        decoys: bool,
+        /// Read DNS lookups off the wire (Linux, root) to catch tunnelling and
+        /// machine-made names. Names only: it cannot say which program asked.
+        #[arg(long)]
+        dns: bool,
         #[arg(long, default_value = DEFAULT_LISTEN)]
         listen: SocketAddr,
+    },
+    /// Run or use a fleet server: many machines, one signed policy.
+    Fleet {
+        #[command(subcommand)]
+        action: FleetAction,
+    },
+    /// Sign a rules file so agents will accept it (run where the operator key is kept).
+    PolicySign {
+        #[arg(long)]
+        key: PathBuf,
+        #[arg(long)]
+        rules: PathBuf,
+        /// Must be higher than the last published version.
+        #[arg(long)]
+        version: u64,
+    },
+    /// SSH keys, including hardware keys, that may sign tokens.
+    SshKey {
+        #[command(subcommand)]
+        action: SshKeyAction,
+    },
+    /// The tamper-evident log of incidents and operator actions.
+    Audit {
+        #[command(subcommand)]
+        action: AuditAction,
+    },
+    /// Send one test alert to everything set up under `notify` in the rules.
+    NotifyTest {
+        #[arg(long)]
+        rules: PathBuf,
+    },
+    /// The bait files planted by --decoys.
+    Decoys {
+        #[command(subcommand)]
+        action: DecoyAction,
     },
     /// Safe copies taken by the inline guard, for undoing damage.
     Vault {
@@ -139,8 +257,12 @@ enum Command {
     /// Create a signed unlock token (run where the operator key is kept).
     SignUnlock {
         /// The operator.key file.
+        #[arg(long, conflicts_with = "ssh_key", required_unless_present = "ssh_key")]
+        key: Option<PathBuf>,
+        /// Sign with an SSH key instead, such as a YubiKey (`id_ed25519_sk`).
+        /// Needs `aegisd ssh-key add` on the protected machine first.
         #[arg(long)]
-        key: PathBuf,
+        ssh_key: Option<PathBuf>,
         #[arg(long)]
         incident_id: String,
         /// Machine id of the protected host, shown by `aegisd status`.
@@ -154,8 +276,12 @@ enum Command {
     /// safe, so it is no longer watched (run where the operator key is kept).
     SignExempt {
         /// The operator.key file.
+        #[arg(long, conflicts_with = "ssh_key", required_unless_present = "ssh_key")]
+        key: Option<PathBuf>,
+        /// Sign with an SSH key instead, such as a YubiKey (`id_ed25519_sk`).
+        /// Needs `aegisd ssh-key add` on the protected machine first.
         #[arg(long)]
-        key: PathBuf,
+        ssh_key: Option<PathBuf>,
         #[arg(long)]
         incident_id: String,
         /// Machine id of the protected host, shown by `aegisd status`.
@@ -252,6 +378,247 @@ fn read_token(path: &Path) -> Result<UnlockToken> {
     serde_json::from_str(&text).context("not an Aegis unlock token")
 }
 
+/// Signs a fresh request with `ssh-keygen -Y sign`, which asks a hardware key
+/// for its touch. The private key never reaches this program.
+fn ssh_token(
+    key: &Path,
+    namespace: &str,
+    incident: &str,
+    machine: &str,
+    ttl: u64,
+) -> Result<UnlockToken> {
+    let payload = UnlockToken::new_payload(incident, machine, unix_secs(), ttl);
+    let dir = tempfile::tempdir()?;
+    let file = dir.path().join("payload");
+    fs::write(&file, &payload)?;
+    eprintln!(
+        "Signing with {} (touch the key if it blinks)...",
+        key.display()
+    );
+    let status = std::process::Command::new("ssh-keygen")
+        .args(["-Y", "sign", "-n", namespace, "-f"])
+        .arg(key)
+        .arg(&file)
+        .status()
+        .context("cannot run ssh-keygen; is OpenSSH installed?")?;
+    if !status.success() {
+        bail!("ssh-keygen did not sign");
+    }
+    let signature = fs::read_to_string(dir.path().join("payload.sig"))?;
+    Ok(UnlockToken::from_ssh(payload, signature))
+}
+
+async fn fleet(state: &StateDir, action: FleetAction) -> Result<()> {
+    match action {
+        FleetAction::Init {
+            operator_pub,
+            agent,
+        } => {
+            fs::create_dir_all(&state.0)?;
+            fs::copy(&operator_pub, state.file("operator.pub"))?;
+            let secret = || hex::encode(rand::random::<[u8; 24]>());
+            let mut text = String::from(
+                "# Tokens for the fleet server. Keep this file private.
+# sso_header = \"X-Forwarded-User\"
+# [[user]]
+# name = \"alice\"
+# role = \"admin\"
+
+",
+            );
+            let mut shown = Vec::new();
+            for (name, role) in agent
+                .iter()
+                .map(|a| (a.as_str(), "agent"))
+                .chain([("viewer", "viewer"), ("admin", "admin")])
+            {
+                let s = secret();
+                text.push_str(&format!(
+                    "[[token]]
+name = \"{name}\"
+role = \"{role}\"
+secret = \"{s}\"
+
+"
+                ));
+                shown.push(format!("{role:<7} {name:<16} {s}"));
+            }
+            aegis_crypto::keys::write_private_file(&state.file("fleet.toml"), text.as_bytes())?;
+            println!(
+                "Wrote {}. Give each machine its own line:",
+                state.file("fleet.toml").display()
+            );
+            for line in shown {
+                println!("  {line}");
+            }
+        }
+        FleetAction::Serve {
+            listen,
+            allow_remote,
+        } => {
+            aegis_daemon::fleet::serve(state.clone(), listen, allow_remote).await?;
+        }
+        FleetAction::Status { url, token } => {
+            let get = |path: &str| -> Result<serde_json::Value> {
+                Ok(ureq::get(&format!("{}{path}", url.trim_end_matches('/')))
+                    .set("Authorization", &format!("Bearer {token}"))
+                    .call()?
+                    .into_json()?)
+            };
+            for m in get("/fleet/machines")?.as_array().into_iter().flatten() {
+                println!(
+                    "{:<20} v{:<8} policy {:<4} alerts {:<4} last seen {}s ago",
+                    m["name"].as_str().unwrap_or("?"),
+                    m["version"].as_str().unwrap_or("?"),
+                    m["policy_version"],
+                    m["notices"],
+                    unix_secs().saturating_sub(m["last_seen"].as_u64().unwrap_or(0))
+                );
+            }
+            println!(
+                "
+Recent alerts:"
+            );
+            for n in get("/fleet/notices")?
+                .as_array()
+                .into_iter()
+                .flatten()
+                .take(15)
+            {
+                println!(
+                    "  {} tier {} {} {}",
+                    n["machine"].as_str().unwrap_or("?"),
+                    n["notice"]["tier"],
+                    n["notice"]["binary"].as_str().unwrap_or("?"),
+                    n["notice"]["summary"].as_str().unwrap_or("")
+                );
+            }
+        }
+        FleetAction::Publish { url, token, policy } => {
+            let body: serde_json::Value = serde_json::from_str(&fs::read_to_string(&policy)?)?;
+            let r: serde_json::Value =
+                ureq::put(&format!("{}/fleet/policy", url.trim_end_matches('/')))
+                    .set("Authorization", &format!("Bearer {token}"))
+                    .send_json(body)?
+                    .into_json()?;
+            println!("Published version {}.", r["version"]);
+        }
+    }
+    Ok(())
+}
+
+fn ssh_key(state: &StateDir, action: SshKeyAction) -> Result<()> {
+    use aegis_crypto::SshKey;
+    let path = state.file("operator.ssh.pub");
+    match action {
+        SshKeyAction::Add { pub_file } => {
+            let text = fs::read_to_string(&pub_file)
+                .with_context(|| format!("cannot read {}", pub_file.display()))?;
+            let keys = SshKey::parse_file(&text).map_err(|e| anyhow::anyhow!("{e}"))?;
+            if keys.is_empty() {
+                bail!("no key found in {}", pub_file.display());
+            }
+            let mut all = fs::read_to_string(&path).unwrap_or_default();
+            for line in text
+                .lines()
+                .filter(|l| !l.trim().is_empty() && !l.starts_with('#'))
+            {
+                if !all.lines().any(|l| l.trim() == line.trim()) {
+                    all.push_str(line.trim());
+                    all.push('\n');
+                }
+            }
+            fs::write(&path, all)?;
+            println!(
+                "Allowed {} key(s). Restart aegisd to load them.",
+                keys.len()
+            );
+        }
+        SshKeyAction::List => {
+            let text = fs::read_to_string(&path).unwrap_or_default();
+            for k in SshKey::parse_file(&text).map_err(|e| anyhow::anyhow!("{e}"))? {
+                println!("{}", k.comment);
+            }
+        }
+    }
+    Ok(())
+}
+
+fn audit(state: &StateDir, action: AuditAction) -> Result<()> {
+    use aegis_daemon::audit;
+    match action {
+        AuditAction::Verify { expect_last } => {
+            match audit::verify_file(state, expect_last.as_deref())? {
+                Ok(v) => {
+                    println!("The audit log is intact: {} entries.", v.entries);
+                    println!("Last checksum (keep a copy elsewhere): {}", v.last);
+                }
+                Err(why) => {
+                    eprintln!("The audit log FAILED its check: {why}");
+                    std::process::exit(1);
+                }
+            }
+        }
+        AuditAction::Show { last } => {
+            let text = fs::read_to_string(state.file(audit::FILE)).context("no audit log yet")?;
+            let lines: Vec<&str> = text.lines().collect();
+            for line in &lines[lines.len().saturating_sub(last)..] {
+                if let Ok(e) = serde_json::from_str::<audit::Entry>(line) {
+                    println!("{:>5}  {}  {:<14} {}", e.seq, e.at, e.kind, e.detail);
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+fn notify_test(rules: &Path) -> Result<()> {
+    let rules = load_rules(Some(rules))?;
+    rules.validate()?;
+    let notice = aegis_daemon::notify::Notice {
+        at: std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| d.as_secs()),
+        machine: "test".into(),
+        kind: "incident",
+        incident: "test".into(),
+        tier: 1,
+        score: 0.5,
+        binary: "/usr/bin/aegis-test".into(),
+        summary: "This is a test alert from `aegisd notify-test`.".into(),
+    };
+    for failure in aegis_daemon::notify::send_now(&rules.notify, &notice) {
+        eprintln!("FAILED: {failure}");
+    }
+    println!("Sent. Check each destination.");
+    Ok(())
+}
+
+fn decoys(state: &StateDir, action: DecoyAction) -> Result<()> {
+    use aegis_daemon::decoys::Decoys;
+    let saved: Vec<(PathBuf, String)> = state.load_json("decoys.json")?.unwrap_or_default();
+    let d = Decoys::restore(saved);
+    match action {
+        DecoyAction::List => {
+            if d.is_empty() {
+                println!("No decoys are planted.");
+            }
+            for p in d.paths() {
+                println!(
+                    "{}  {}",
+                    if p.exists() { "present" } else { "missing" },
+                    p.display()
+                );
+            }
+        }
+        DecoyAction::Remove => {
+            println!("Removed {} decoy file(s).", d.remove());
+            state.save_json("decoys.json", &Vec::<(PathBuf, String)>::new())?;
+        }
+    }
+    Ok(())
+}
+
 fn vault(state: &StateDir, action: VaultAction) -> Result<()> {
     use aegis_platform::vault::{owner, Vault};
     let mut v = Vault::open(&state.file("vault"), u64::MAX, u64::MAX)?;
@@ -302,6 +669,7 @@ fn replay(file: &Path, rules: Rules, seed: u64) -> Result<()> {
         tier1_blocks_network: false,
         machine_id: "replay".into(),
         operator_key: OperatorKeys::generate().signing.verifying_key(),
+        ssh_keys: Vec::new(),
         verify_exemptions: false,
     };
     let mut engine = Engine::new(config, Detector::new(seed), Arc::new(SimulatedResponder));
@@ -390,6 +758,8 @@ async fn main() -> Result<()> {
             rules,
             tier1_block_network,
             guard,
+            decoys,
+            dns,
             listen,
         } => {
             // A demo needs no setup: it keeps throwaway state in the temp directory.
@@ -419,17 +789,25 @@ async fn main() -> Result<()> {
             let mode = if enforce { Mode::Enforce } else { Mode::DryRun };
             run(Options {
                 state,
-                rules: load_rules(rules.as_deref())?,
+                rules: {
+                    let mut r = load_rules(rules.as_deref())?;
+                    r.decoys |= decoys;
+                    r
+                },
                 mode,
                 tier1_blocks_network: tier1_block_network,
                 simulate,
                 watch,
                 listen,
                 guard,
+                dns,
             })
             .await?;
         }
         Command::Vault { action } => vault(&state, action)?,
+        Command::Decoys { action } => decoys(&state, action)?,
+        Command::Audit { action } => audit(&state, action)?,
+        Command::NotifyTest { rules } => notify_test(&rules)?,
         Command::Status(server) => {
             println!(
                 "{}",
@@ -470,30 +848,61 @@ async fn main() -> Result<()> {
         ),
         Command::SignUnlock {
             key,
+            ssh_key,
             incident_id,
             machine_id,
             ttl,
         } => {
-            let keys = OperatorKeys::load(&key)?;
-            let token =
-                UnlockToken::issue(&keys.signing, &incident_id, &machine_id, unix_secs(), ttl);
+            let token = match (key, ssh_key) {
+                (_, Some(ssh)) => {
+                    ssh_token(&ssh, UnlockToken::NS_UNLOCK, &incident_id, &machine_id, ttl)?
+                }
+                (Some(key), None) => {
+                    let keys = OperatorKeys::load(&key)?;
+                    UnlockToken::issue(&keys.signing, &incident_id, &machine_id, unix_secs(), ttl)
+                }
+                (None, None) => unreachable!("the argument parser requires one"),
+            };
             println!("{}", serde_json::to_string(&token)?);
         }
         Command::SignExempt {
             key,
+            ssh_key,
             incident_id,
             machine_id,
             ttl,
         } => {
-            let keys = OperatorKeys::load(&key)?;
-            let token = UnlockToken::issue_exempt(
-                &keys.signing,
-                &incident_id,
-                &machine_id,
-                unix_secs(),
-                ttl,
-            );
+            let token = match (key, ssh_key) {
+                (_, Some(ssh)) => {
+                    ssh_token(&ssh, UnlockToken::NS_EXEMPT, &incident_id, &machine_id, ttl)?
+                }
+                (Some(key), None) => {
+                    let keys = OperatorKeys::load(&key)?;
+                    UnlockToken::issue_exempt(
+                        &keys.signing,
+                        &incident_id,
+                        &machine_id,
+                        unix_secs(),
+                        ttl,
+                    )
+                }
+                (None, None) => unreachable!("the argument parser requires one"),
+            };
             println!("{}", serde_json::to_string(&token)?);
+        }
+        Command::SshKey { action } => ssh_key(&state, action)?,
+        Command::Fleet { action } => fleet(&state, action).await?,
+        Command::PolicySign {
+            key,
+            rules,
+            version,
+        } => {
+            let text = fs::read_to_string(&rules)?;
+            Rules::from_toml(&text)?.validate()?;
+            let keys = OperatorKeys::load(&key)?;
+            let policy =
+                aegis_crypto::SignedPolicy::sign(&keys.signing, version, unix_secs(), &text);
+            println!("{}", serde_json::to_string(&policy)?);
         }
         Command::VerifyToken { token } => {
             let public = OperatorKeys::load_public(&state.file("operator.pub"))?;

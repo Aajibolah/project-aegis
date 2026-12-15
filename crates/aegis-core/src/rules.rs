@@ -39,6 +39,182 @@ impl Exempt {
     }
 }
 
+/// What one program may connect to. A program with an entry here that
+/// connects anywhere else is breaking its own rules, so Aegis acts at once.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct Egress {
+    /// Full path of the program, as the kernel reports it.
+    pub program: PathBuf,
+    /// Allowed destinations: `10.0.0.0/8`, `203.0.113.7`, `10.0.0.0/8:443`,
+    /// `:443` (any address, one port) or `*`.
+    pub allow: Vec<String>,
+}
+
+struct Allowed {
+    net: Option<(std::net::IpAddr, u8)>,
+    port: Option<u16>,
+}
+
+fn parse_allowed(text: &str) -> Option<Allowed> {
+    let text = text.trim();
+    if text == "*" {
+        return Some(Allowed {
+            net: None,
+            port: None,
+        });
+    }
+    let (addr, port) = if let Some(rest) = text.strip_prefix('[') {
+        // [::1]:443
+        let (a, p) = rest.split_once(']')?;
+        (a, p.strip_prefix(':'))
+    } else if text.matches(':').count() == 1 {
+        let (a, p) = text.split_once(':')?;
+        (a, Some(p))
+    } else {
+        (text, None)
+    };
+    let port = match port {
+        Some(p) => Some(p.parse().ok()?),
+        None => None,
+    };
+    let net = if addr.is_empty() {
+        None
+    } else {
+        let (ip, bits) = match addr.split_once('/') {
+            Some((ip, b)) => (ip, Some(b.parse::<u8>().ok()?)),
+            None => (addr, None),
+        };
+        let ip: std::net::IpAddr = ip.parse().ok()?;
+        let max = if ip.is_ipv4() { 32 } else { 128 };
+        let bits = bits.unwrap_or(max);
+        if bits > max {
+            return None;
+        }
+        Some((ip, bits))
+    };
+    Some(Allowed { net, port })
+}
+
+fn in_net(net: (std::net::IpAddr, u8), ip: std::net::IpAddr) -> bool {
+    use std::net::IpAddr::{V4, V6};
+    let (a, b, bits) = match (net.0, ip) {
+        (V4(a), V4(b)) => (u128::from(u32::from(a)), u128::from(u32::from(b)), 32),
+        (V6(a), V6(b)) => (u128::from(a), u128::from(b), 128),
+        // An IPv4 address that arrives as a mapped IPv6 one still counts.
+        (V4(a), V6(b)) => match b.to_ipv4_mapped() {
+            Some(b) => (u128::from(u32::from(a)), u128::from(u32::from(b)), 32),
+            None => return false,
+        },
+        _ => return false,
+    };
+    let keep = u32::from(net.1);
+    keep == 0 || (a >> (bits - keep)) == (b >> (bits - keep))
+}
+
+impl Egress {
+    pub fn permits(&self, ip: std::net::IpAddr, port: u16) -> bool {
+        self.allow
+            .iter()
+            .filter_map(|a| parse_allowed(a))
+            .any(|a| a.port.is_none_or(|p| p == port) && a.net.is_none_or(|n| in_net(n, ip)))
+    }
+}
+
+/// Where alerts are sent besides the dashboard. Everything is off by default.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(default, deny_unknown_fields)]
+pub struct Notify {
+    /// Webhook addresses (`http://` or `https://`). Slack, Discord, Teams and
+    /// Mattermost all accept the `slack` style.
+    pub webhooks: Vec<String>,
+    /// `json` (the whole record) or `slack` (a line of text).
+    pub webhook_style: String,
+    /// Syslog collector as `host:port`, over UDP.
+    pub syslog: Option<String>,
+    /// `rfc5424`, `cef` (ArcSight, Splunk, Sentinel) or `json`.
+    pub syslog_format: String,
+    /// Mail relay as `host:port`. Plain SMTP with no login and no TLS, so use
+    /// a relay on the machine or the local network.
+    pub smtp: Option<String>,
+    pub email_from: String,
+    pub email_to: Vec<String>,
+    /// Lowest tier that is sent: 1 alert, 2 network block, 3 suspend.
+    /// Releases and approvals are always sent.
+    pub min_tier: u8,
+    /// A fleet server (`https://fleet.example`) to report to and fetch signed
+    /// policy from, with the token the server gave this machine.
+    pub fleet_url: Option<String>,
+    pub fleet_token: Option<String>,
+}
+
+impl Default for Notify {
+    fn default() -> Self {
+        Self {
+            webhooks: Vec::new(),
+            webhook_style: "json".into(),
+            syslog: None,
+            syslog_format: "rfc5424".into(),
+            smtp: None,
+            email_from: "aegis@localhost".into(),
+            email_to: Vec::new(),
+            min_tier: 1,
+            fleet_url: None,
+            fleet_token: None,
+        }
+    }
+}
+
+impl Notify {
+    pub fn is_empty(&self) -> bool {
+        self.webhooks.is_empty()
+            && self.syslog.is_none()
+            && self.smtp.is_none()
+            && self.fleet_url.is_none()
+    }
+
+    fn validate(&self) -> Result<(), RulesError> {
+        if self
+            .webhooks
+            .iter()
+            .any(|u| !(u.starts_with("http://") || u.starts_with("https://")))
+        {
+            return Err(RulesError::Invalid(
+                "notify webhooks must start with http:// or https://",
+            ));
+        }
+        if !matches!(self.webhook_style.as_str(), "json" | "slack") {
+            return Err(RulesError::Invalid(
+                "notify webhook_style must be json or slack",
+            ));
+        }
+        if !matches!(self.syslog_format.as_str(), "rfc5424" | "cef" | "json") {
+            return Err(RulesError::Invalid(
+                "notify syslog_format must be rfc5424, cef or json",
+            ));
+        }
+        if !(1..=3).contains(&self.min_tier) {
+            return Err(RulesError::Invalid("notify min_tier must be 1, 2 or 3"));
+        }
+        if self.fleet_url.is_some() != self.fleet_token.is_some()
+            || self
+                .fleet_url
+                .as_ref()
+                .is_some_and(|u| !(u.starts_with("http://") || u.starts_with("https://")))
+        {
+            return Err(RulesError::Invalid(
+                "notify fleet_url (http:// or https://) and fleet_token go together",
+            ));
+        }
+        if self.smtp.is_some() && self.email_to.is_empty() {
+            return Err(RulesError::Invalid(
+                "notify smtp needs at least one email_to",
+            ));
+        }
+        Ok(())
+    }
+}
+
 /// Tunable policy. Defaults mirror `policy/default-rules.toml`.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(default, deny_unknown_fields)]
@@ -65,12 +241,41 @@ pub struct Rules {
     /// Meant for build output and scratch space. Activity in them is not
     /// watched at all, so keep them narrow; the daemon refuses very broad ones.
     pub exempt_folders: Vec<PathBuf>,
+    /// Plant decoy files in the watched folders. Nothing legitimate touches
+    /// them, so any program that does is suspended at once.
+    pub decoys: bool,
+    /// Extra folders to plant decoys in, besides the watched ones.
+    pub decoy_folders: Vec<PathBuf>,
+    /// Folders that hold backups or snapshots. Deleting or rewriting files
+    /// there is a warning sign. Include them in `--watch` to be seen.
+    pub backup_paths: Vec<PathBuf>,
+    /// A document reader or browser starting a shell is a warning sign.
+    pub lineage: bool,
+    /// Programs (file names) that should not start shells or downloaders.
+    pub lineage_parents: Vec<String>,
+    /// Shells, interpreters and downloaders those programs should not start.
+    pub lineage_children: Vec<String>,
+    /// Watch the places where programs make themselves permanent (cron, systemd
+    /// units, authorized_keys, shell start-up files) in addition to `--watch`.
+    pub persistence_watch: bool,
+    /// Programs (full paths) that may change those places without a warning.
+    pub persistence_trusted: Vec<PathBuf>,
     /// Inline guard: largest file that is copied to the vault, in MiB.
     pub vault_max_file_mb: u64,
     /// Inline guard: size of the whole vault, in MiB.
     pub vault_budget_mb: u64,
     /// Inline guard: days a program's copies are kept.
     pub vault_keep_days: u64,
+    /// Alerts to chat, mail, syslog and webhooks.
+    pub notify: Notify,
+    /// Per program lists of where it may connect.
+    pub egress: Vec<Egress>,
+    /// Names asked under one domain within a minute that count as DNS
+    /// tunnelling. 0 turns DNS watching off (it needs root and `--dns`).
+    pub dns_burst: usize,
+    /// Use the trained forest as a second opinion. It can only raise an
+    /// already risky event to an alert.
+    pub second_opinion: bool,
 }
 
 /// Unix-style text of a path, so rules written for the protected machine
@@ -81,6 +286,10 @@ fn unix_text(path: &Path) -> String {
 
 /// True when `path` is `folder` or inside it, matching whole names only, so
 /// `/srv/build` does not cover `/srv/build-secrets`.
+pub fn path_inside(folder: &Path, path: &Path) -> bool {
+    inside(&unix_text(folder), &unix_text(path))
+}
+
 fn inside(folder: &str, path: &str) -> bool {
     let folder = folder.trim_end_matches('/');
     path == folder
@@ -102,6 +311,107 @@ const DEFAULT_EXEMPT: &[&str] = &[
     "/usr/local/bin/aegisd",
 ];
 
+const DEFAULT_BACKUP_PATHS: &[&str] = &[
+    "/var/backups",
+    "/.snapshots",
+    "/home/.snapshots",
+    "/var/lib/snapper",
+    "/var/lib/docker/volumes/backup",
+    "/mnt/backup",
+    "/mnt/backups",
+    "/srv/backup",
+    "/srv/backups",
+];
+
+const DEFAULT_LINEAGE_PARENTS: &[&str] = &[
+    "firefox",
+    "firefox-bin",
+    "chrome",
+    "google-chrome",
+    "chromium",
+    "chromium-browser",
+    "brave",
+    "msedge",
+    "soffice",
+    "soffice.bin",
+    "libreoffice",
+    "evince",
+    "okular",
+    "atril",
+    "zathura",
+    "thunderbird",
+    "evolution",
+    "acroread",
+    "winword",
+    "excel",
+    "powerpnt",
+    "outlook",
+    "acrord32",
+];
+
+const DEFAULT_LINEAGE_CHILDREN: &[&str] = &[
+    "sh",
+    "bash",
+    "dash",
+    "zsh",
+    "fish",
+    "ksh",
+    "csh",
+    "tcsh",
+    "python",
+    "perl",
+    "ruby",
+    "node",
+    "nc",
+    "ncat",
+    "netcat",
+    "socat",
+    "curl",
+    "wget",
+    "powershell",
+    "pwsh",
+    "cmd",
+    "cscript",
+    "wscript",
+    "mshta",
+    "rundll32",
+    "regsvr32",
+    "certutil",
+    "bitsadmin",
+];
+
+/// Package managers and system tools that legitimately change start-up places.
+const DEFAULT_PERSISTENCE_TRUSTED: &[&str] = &[
+    "/usr/bin/dpkg",
+    "/usr/bin/apt",
+    "/usr/bin/apt-get",
+    "/usr/bin/rpm",
+    "/usr/bin/dnf",
+    "/usr/bin/yum",
+    "/usr/bin/zypper",
+    "/usr/bin/pacman",
+    "/usr/bin/systemctl",
+    "/bin/systemctl",
+    "/usr/bin/crontab",
+    "/usr/sbin/useradd",
+    "/usr/sbin/usermod",
+    "/usr/sbin/userdel",
+    "/usr/sbin/adduser",
+    "/usr/bin/passwd",
+    "/usr/sbin/chpasswd",
+    "/usr/sbin/visudo",
+    "/usr/sbin/vipw",
+    "/usr/bin/snap",
+    "/usr/lib/systemd/systemd",
+    "/lib/systemd/systemd",
+    "/usr/sbin/sshd",
+    "/usr/local/bin/aegisd",
+];
+
+fn strings(list: &[&str]) -> Vec<String> {
+    list.iter().map(|s| (*s).to_string()).collect()
+}
+
 impl Default for Rules {
     fn default() -> Self {
         Self {
@@ -116,9 +426,24 @@ impl Default for Rules {
             dropped_events_alert: 100,
             exempt: DEFAULT_EXEMPT.iter().map(|p| Exempt::path(p)).collect(),
             exempt_folders: Vec::new(),
+            decoys: false,
+            decoy_folders: Vec::new(),
+            backup_paths: DEFAULT_BACKUP_PATHS.iter().map(PathBuf::from).collect(),
+            lineage: true,
+            lineage_parents: strings(DEFAULT_LINEAGE_PARENTS),
+            lineage_children: strings(DEFAULT_LINEAGE_CHILDREN),
+            persistence_watch: true,
+            persistence_trusted: DEFAULT_PERSISTENCE_TRUSTED
+                .iter()
+                .map(PathBuf::from)
+                .collect(),
             vault_max_file_mb: 256,
             vault_budget_mb: 2048,
             vault_keep_days: 7,
+            notify: Notify::default(),
+            egress: Vec::new(),
+            dns_burst: 40,
+            second_opinion: true,
         }
     }
 }
@@ -151,6 +476,16 @@ impl Rules {
             return Err(RulesError::Invalid(
                 "thresholds must satisfy 0 < benign <= tier1 < tier2 < tier3 <= 1",
             ));
+        }
+        self.notify.validate()?;
+        for e in &self.egress {
+            if !unix_text(&e.program).starts_with('/')
+                || e.allow.iter().any(|a| parse_allowed(a).is_none())
+            {
+                return Err(RulesError::Invalid(
+                    "egress programs must be absolute paths and every allow entry must look like 10.0.0.0/8, 203.0.113.7:443, :443 or *",
+                ));
+            }
         }
         if self.streak_threshold == 0 {
             return Err(RulesError::Invalid("streak_threshold must be at least 1"));
@@ -193,6 +528,19 @@ impl Rules {
             return Err(RulesError::Invalid(
                 "vault limits must be positive, and the budget at least one file",
             ));
+        }
+        for folder in self
+            .decoy_folders
+            .iter()
+            .chain(&self.backup_paths)
+            .chain(&self.persistence_trusted)
+        {
+            let text = unix_text(folder);
+            if !text.starts_with('/') || text.split('/').any(|part| part == "..") {
+                return Err(RulesError::Invalid(
+                    "decoy folders, backup paths and trusted programs must be absolute and contain no ..",
+                ));
+            }
         }
         for folder in &self.exempt_folders {
             let text = unix_text(folder);

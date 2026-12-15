@@ -24,6 +24,16 @@ pub enum Scenario {
     HttpsBeacon,
     /// Ransomware started from a copy named like a system service.
     Masquerade,
+    /// A browser starts a shell, which then reaches out to the network.
+    Lineage,
+    /// A program rewrites a decoy file.
+    Decoy,
+    /// A program deletes the backups.
+    BackupWipe,
+    /// A program installs a cron job and an SSH key.
+    Persistence,
+    /// A program with an egress list connects somewhere it may not.
+    Egress,
 }
 
 impl Scenario {
@@ -36,10 +46,24 @@ impl Scenario {
             "intermittent" => Some(Self::Intermittent),
             "https-beacon" => Some(Self::HttpsBeacon),
             "masquerade" => Some(Self::Masquerade),
+            "lineage" => Some(Self::Lineage),
+            "decoy" => Some(Self::Decoy),
+            "backup-wipe" => Some(Self::BackupWipe),
+            "persistence" => Some(Self::Persistence),
+            "egress" => Some(Self::Egress),
             _ => None,
         }
     }
 }
+
+/// A program the simulated daemon has an egress list for (10.0.0.0/8, port 443).
+pub const SIMULATED_EGRESS_PROGRAM: &str = "/usr/bin/backup";
+
+/// Decoy files the simulated daemon pretends to have planted.
+pub const SIMULATED_DECOYS: &[&str] = &[
+    "/home/demo/documents/tax-return-2025.pdf",
+    "/home/demo/documents/passwords.xlsx",
+];
 
 /// Pids start high so they are visibly synthetic.
 static NEXT_PID: AtomicU32 = AtomicU32::new(900_000);
@@ -64,6 +88,7 @@ fn event(process: ProcessKey, at: u64, binary: &str, kind: EventKind) -> Securit
             cgroup: Some("/user.slice/user-1000.slice/session-2.scope".into()),
             container: None,
         },
+        parent_binary: None,
         kind,
     }
 }
@@ -188,6 +213,19 @@ pub fn scenario(kind: Scenario, start: u64) -> Vec<SecurityEvent> {
                 )
             })
             .collect(),
+        Scenario::Egress => (0..3)
+            .map(|i| {
+                event(
+                    p,
+                    start + i * 300,
+                    SIMULATED_EGRESS_PROGRAM,
+                    EventKind::NetConnect {
+                        addr: "198.51.100.200".parse().expect("literal"),
+                        port: 4444,
+                    },
+                )
+            })
+            .collect(),
         Scenario::HttpsBeacon => {
             // Fixed jitter pattern within plus or minus 25 percent.
             const JITTER: [i64; 8] = [-400, 250, -100, 480, -300, 50, 350, -450];
@@ -218,6 +256,66 @@ pub fn scenario(kind: Scenario, start: u64) -> Vec<SecurityEvent> {
                         entropy: 7.98,
                         bytes: 70_000,
                         magic_mismatch: true,
+                    },
+                )
+            })
+            .collect(),
+        Scenario::Lineage => (0..8)
+            .map(|i| {
+                let mut e = event(
+                    p,
+                    start + i * 500,
+                    "/usr/bin/bash",
+                    EventKind::FileWrite {
+                        path: format!("/home/demo/.cache/stage{i}.tmp").into(),
+                        entropy: 5.0,
+                        bytes: 4_000,
+                        magic_mismatch: false,
+                    },
+                );
+                e.parent_binary = Some("/usr/lib/firefox/firefox".into());
+                e
+            })
+            .collect(),
+        Scenario::Decoy => vec![event(
+            p,
+            start,
+            "/tmp/photo_organizer",
+            EventKind::FileWrite {
+                path: SIMULATED_DECOYS[0].into(),
+                entropy: 7.9,
+                bytes: 12_000,
+                magic_mismatch: true,
+            },
+        )],
+        Scenario::BackupWipe => (0..10)
+            .map(|i| {
+                event(
+                    p,
+                    start + i * 200,
+                    "/tmp/cleanup",
+                    EventKind::FileDelete {
+                        path: format!("/var/backups/db-{i}.sql.gz").into(),
+                    },
+                )
+            })
+            .collect(),
+        Scenario::Persistence => (0..6)
+            .map(|i| {
+                let path = if i % 2 == 0 {
+                    "/etc/cron.d/updater".to_string()
+                } else {
+                    "/home/demo/.ssh/authorized_keys".to_string()
+                };
+                event(
+                    p,
+                    start + i * 400,
+                    "/tmp/.dropper",
+                    EventKind::FileWrite {
+                        path: path.into(),
+                        entropy: 4.5,
+                        bytes: 400,
+                        magic_mismatch: false,
                     },
                 )
             })

@@ -77,13 +77,28 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: write
+      id-token: write
+      attestations: write
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with:
           path: assets
           merge-multiple: true
-      - run: sha256sum aegisd-*.tar.gz > SHA256SUMS
+      # A list of every Rust crate inside the build, made from Cargo.lock.
+      - uses: anchore/sbom-action@v0
+        with:
+          path: .
+          format: spdx-json
+          output-file: assets/aegisd-sbom.spdx.json
+          upload-artifact: false
+          upload-release-assets: false
+      # A signed statement from GitHub that these exact files were built by
+      # this workflow from this commit. Check with: gh attestation verify FILE --repo Aajibolah/project-aegis
+      - uses: actions/attest-build-provenance@v2
+        with:
+          subject-path: assets/aegisd-*.tar.gz
+      - run: sha256sum aegisd-*.tar.gz aegisd-sbom.spdx.json > SHA256SUMS
         working-directory: assets
       - run: gh release create "$GITHUB_REF_NAME" --draft --prerelease --verify-tag --title "$GITHUB_REF_NAME (early preview)" --notes-file "docs/releases/$GITHUB_REF_NAME.md" assets/*
         env:

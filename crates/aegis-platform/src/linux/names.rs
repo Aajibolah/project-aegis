@@ -130,6 +130,7 @@ fn run(fan: OwnedFd, mounts: Vec<Mount>, watch: Vec<PathBuf>, sink: EventSink) {
                 timestamp_ms: now_ms(),
                 binary: info.binary,
                 identity: info.identity,
+                parent_binary: info.parent_binary,
                 kind,
             });
             if !sent {

@@ -1,13 +1,14 @@
 //! Turns events into scores, streaks, policies and incidents.
 
 use std::{
-    collections::{BTreeMap, HashMap, HashSet, VecDeque},
-    path::PathBuf,
+    collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque},
+    path::{Path, PathBuf},
     sync::Arc,
 };
 
 use aegis_core::{
-    Model, ProcessIdentity, ProcessKey, ProcessWindow, Rules, SecurityEvent, ThreatTier,
+    dns::{name_suspect, TunnelTracker},
+    signals, Model, ProcessIdentity, ProcessKey, ProcessWindow, Rules, SecurityEvent, ThreatTier,
 };
 use aegis_crypto::{TokenError, UnlockToken, UsedNonces, VerifyingKey};
 use aegis_ml::{Detector, Scores};
@@ -19,7 +20,11 @@ use dashmap::DashMap;
 use rand::{rngs::OsRng, RngCore};
 use serde::{Deserialize, Serialize};
 
-use crate::exempt::{ApproveError, Exemptions};
+use crate::{
+    decoys::Decoys,
+    exempt::{ApproveError, Exemptions},
+    notify::Notice,
+};
 
 const EVENT_LOG: usize = 500;
 const IDLE_EVICT_MS: u64 = 10 * 60 * 1000;
@@ -62,6 +67,9 @@ pub enum IncidentKind {
     SensorBlind,
     /// A saved file failed its checksum at startup and was discarded.
     Integrity,
+    /// DNS lookups that look like tunnelling or machine-made names. They belong
+    /// to the machine: reading DNS off the wire cannot say which program asked.
+    Dns,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -101,6 +109,8 @@ pub struct Record {
     pub risky: bool,
     pub streak: u32,
     pub tier: ThreatTier,
+    /// Warning signs seen so far from this process, such as `decoy_touched`.
+    pub signals: Vec<&'static str>,
     /// The process already had a policy when the event arrived.
     pub fast_path: bool,
     pub incident: Option<String>,
@@ -120,6 +130,13 @@ pub struct ProcessView {
 struct Tracked {
     window: ProcessWindow,
     view: ProcessView,
+    /// Started by a program that has no business starting it.
+    lineage: bool,
+    /// A score floor that lasts until the given time, from a recent warning sign.
+    timed_floor: f64,
+    timed_until: u64,
+    backup_hits: VecDeque<u64>,
+    signals: BTreeSet<&'static str>,
 }
 
 #[derive(Debug, Clone, Copy, Serialize)]
@@ -170,6 +187,8 @@ pub struct EngineConfig {
     pub tier1_blocks_network: bool,
     pub machine_id: String,
     pub operator_key: VerifyingKey,
+    /// SSH keys (including hardware keys) that may also sign tokens.
+    pub ssh_keys: Vec<aegis_crypto::SshKey>,
     /// Check that exempt binaries are root owned and match their hash. Off
     /// only in tests and the simulator, whose paths are not real files.
     pub verify_exemptions: bool,
@@ -188,6 +207,14 @@ pub struct Engine {
     pub nonces: UsedNonces,
     records: VecDeque<Record>,
     exemptions: Exemptions,
+    /// Bait files; touching one suspends the program at once.
+    decoys: Option<Decoys>,
+    /// A trained second opinion beside the anomaly detector.
+    forest: Option<aegis_ml::forest::Forest>,
+    /// Things worth telling people about, taken by the engine loop.
+    notices: Vec<Notice>,
+    dns: TunnelTracker,
+    dns_odd: VecDeque<u64>,
     /// Programs approved from the dashboard, kept across restarts.
     approvals: Vec<Approval>,
     /// Told which processes the inline guard should act on. Only in enforce mode.
@@ -208,6 +235,27 @@ fn push_log(incident: &mut Incident, line: String) {
     }
 }
 
+/// How sure the forest must be before it adds an alert.
+const SECOND_OPINION_AT: f64 = 0.9;
+
+/// What the forest sees: the four feature values, then whether the activity
+/// is risky, then whether it is network (1) or file (0) activity.
+pub fn second_opinion_input(v: &aegis_core::features::FeatureVector) -> Vec<f64> {
+    let mut x = v.values.to_vec();
+    x.push(f64::from(u8::from(v.risky)));
+    x.push(f64::from(u8::from(v.model == Model::Network)));
+    x
+}
+
+fn tier_number(tier: ThreatTier) -> u8 {
+    match tier {
+        ThreatTier::Clean => 0,
+        ThreatTier::Alert => 1,
+        ThreatTier::NetworkBlock => 2,
+        ThreatTier::Suspend => 3,
+    }
+}
+
 fn guard_mode(tier: ThreatTier) -> GuardMode {
     if tier == ThreatTier::Suspend {
         GuardMode::Deny
@@ -225,6 +273,7 @@ fn incident_id() -> String {
 impl Engine {
     pub fn new(config: EngineConfig, detector: Detector, responder: Arc<dyn Responder>) -> Self {
         let exemptions = Exemptions::new(&config.rules.exempt, config.verify_exemptions);
+        let rules_burst = config.rules.dns_burst.max(1);
         Self {
             config,
             detector,
@@ -236,6 +285,11 @@ impl Engine {
             nonces: UsedNonces::default(),
             records: VecDeque::new(),
             exemptions,
+            decoys: None,
+            forest: None,
+            notices: Vec::new(),
+            dns: TunnelTracker::new(60_000, rules_burst),
+            dns_odd: VecDeque::new(),
             approvals: Vec::new(),
             guard: None,
             prepared: HashSet::new(),
@@ -287,6 +341,37 @@ impl Engine {
         if let Some(g) = &self.guard {
             g.clear(key);
         }
+    }
+
+    /// Connects the decoy files. Touching one suspends the program at once.
+    pub fn set_decoys(&mut self, decoys: Decoys) {
+        self.decoys = Some(decoys);
+    }
+
+    /// Adds a trained second opinion. It can only raise a risky event to an
+    /// alert; it never lowers a score and never contains anything alone.
+    pub fn set_forest(&mut self, forest: aegis_ml::forest::Forest) {
+        self.forest = Some(forest);
+    }
+
+    /// Replaces the rules with ones from a signed policy. The local `notify`
+    /// section stays: where a machine reports is set on the machine itself.
+    pub fn apply_policy(&mut self, mut rules: Rules) -> Result<(), String> {
+        rules.notify = self.config.rules.notify.clone();
+        rules.validate().map_err(|e| e.to_string())?;
+        self.exemptions = Exemptions::new(&rules.exempt, self.config.verify_exemptions);
+        self.dns = TunnelTracker::new(60_000, rules.dns_burst.max(1));
+        self.config.rules = rules;
+        self.dirty = true;
+        Ok(())
+    }
+
+    pub fn decoys(&self) -> Option<&Decoys> {
+        self.decoys.as_ref()
+    }
+
+    pub fn operator_key(&self) -> VerifyingKey {
+        self.config.operator_key
     }
 
     pub fn rules(&self) -> &Rules {
@@ -358,10 +443,83 @@ impl Engine {
                 events: 0,
                 last_seen_ms: 0,
             },
+            lineage: event
+                .parent_binary
+                .as_ref()
+                .is_some_and(|p| signals::lineage_suspect(&self.config.rules, p, &event.binary)),
+            timed_floor: 0.0,
+            timed_until: 0,
+            backup_hits: VecDeque::new(),
+            signals: BTreeSet::new(),
         });
         let vector = tracked.window.observe(event, &self.config.rules);
-        let scores = self.detector.evaluate(&vector, &self.config.rules);
+        let mut scores = self.detector.evaluate(&vector, &self.config.rules);
         let rules = &self.config.rules;
+
+        // Warning signs that do not depend on the learned baseline, so they
+        // work during warm-up too.
+        let now = event.timestamp_ms;
+        let decoy = self.decoys.as_ref().is_some_and(|d| {
+            signals::changed_paths(&event.kind)
+                .iter()
+                .any(|p| d.is_decoy(p))
+        });
+        if let Some(forest) = &self.forest {
+            let x = second_opinion_input(&vector);
+            if vector.risky && forest.probability(&x) >= SECOND_OPINION_AT {
+                tracked.signals.insert(signals::SECOND_OPINION);
+                tracked.timed_floor = tracked.timed_floor.max(rules.tier1_at + 0.05);
+                tracked.timed_until = tracked.timed_until.max(event.timestamp_ms + 30_000);
+            }
+        }
+        let signs = signals::path_signs(rules, &event.kind, &event.binary);
+        let soft = rules.tier1_at + 0.05;
+        if tracked.lineage {
+            tracked.signals.insert(signals::LINEAGE);
+        }
+        if signs.persistence {
+            tracked.signals.insert(signals::PERSISTENCE);
+            tracked.timed_floor = tracked.timed_floor.max(soft);
+            tracked.timed_until = tracked.timed_until.max(now + 60_000);
+        }
+        if signs.backup {
+            tracked.signals.insert(signals::BACKUP);
+            tracked.backup_hits.push_back(now);
+            while tracked
+                .backup_hits
+                .front()
+                .is_some_and(|t| now.saturating_sub(*t) > 60_000)
+            {
+                tracked.backup_hits.pop_front();
+            }
+            // A few is alarming; a sweep is an attack.
+            let level = if tracked.backup_hits.len() >= 5 {
+                rules.tier3_at
+            } else {
+                soft
+            };
+            tracked.timed_floor = tracked.timed_floor.max(level);
+            tracked.timed_until = tracked.timed_until.max(now + 60_000);
+        }
+        if signals::egress_violation(rules, &event.kind, &event.binary) {
+            tracked.signals.insert(signals::EGRESS);
+            // The operator wrote this program's list, so a breach is not a guess.
+            tracked.timed_floor = tracked.timed_floor.max(rules.tier2_at);
+            tracked.timed_until = tracked.timed_until.max(now + 60_000);
+        }
+        if now >= tracked.timed_until {
+            tracked.timed_floor = 0.0;
+        }
+        let floor = if tracked.lineage { soft } else { 0.0 }.max(tracked.timed_floor);
+        if decoy {
+            tracked.signals.insert(signals::DECOY);
+            scores.composite = 1.0;
+            scores.warming_up = false;
+        } else if floor > 0.0 {
+            scores.composite = scores.composite.max(floor);
+            scores.warming_up = false;
+        }
+        let scores = scores;
         if !scores.warming_up {
             if scores.composite < rules.benign_below {
                 tracked.view.streak = 0;
@@ -370,6 +528,11 @@ impl Engine {
             }
             // Between the two the streak holds.
         }
+        if decoy {
+            // Nothing legitimate touches bait, so there is no streak to wait for.
+            tracked.view.streak = tracked.view.streak.max(rules.streak_threshold);
+        }
+        let seen: Vec<&'static str> = tracked.signals.iter().copied().collect();
         tracked.view.score = scores.composite;
         tracked.view.events += 1;
         tracked.view.last_seen_ms = event.timestamp_ms;
@@ -398,7 +561,7 @@ impl Engine {
         let wanted = rules.tier_for(scores.composite);
         if streak >= rules.streak_threshold && wanted > tier && !self.released.contains(&key) {
             tier = wanted;
-            self.escalate(event, tier, scores.composite);
+            self.escalate(event, tier, scores.composite, &seen);
         }
         if let Some(t) = self.processes.get_mut(&key) {
             t.view.tier = tier;
@@ -414,6 +577,7 @@ impl Engine {
             risky: vector.risky,
             streak,
             tier,
+            signals: seen,
             fast_path: current.is_some(),
             incident: self.open_incident(key).map(|i| i.id.clone()),
         };
@@ -430,7 +594,7 @@ impl Engine {
             .find(|i| i.kind == IncidentKind::Process && i.process == key && i.is_open())
     }
 
-    fn escalate(&mut self, event: &SecurityEvent, tier: ThreatTier, score: f64) {
+    fn escalate(&mut self, event: &SecurityEvent, tier: ThreatTier, score: f64, seen: &[&str]) {
         let key = event.process;
         self.policies.insert(key, tier);
         self.guard_set(key, guard_mode(tier));
@@ -450,9 +614,18 @@ impl Engine {
                 Err(e) => (IncidentStatus::Failed, format!("{a:?} failed: {e}")),
             },
         };
+        let note = if seen.is_empty() {
+            note
+        } else {
+            format!("{note}; warning signs: {}", seen.join(", "))
+        };
         tracing::warn!(pid = key.pid, binary = %event.binary.display(), ?tier, score, "{note}");
         let now = crate::unix_secs();
         let existing = self.open_incident(key).map(|i| i.id.clone());
+        let before = existing
+            .as_ref()
+            .and_then(|id| self.incidents.get(id))
+            .map(|i| i.tier);
         let id = existing.unwrap_or_else(incident_id);
         let incident = self
             .incidents
@@ -477,8 +650,46 @@ impl Engine {
         if incident.status != IncidentStatus::Contained {
             incident.status = status;
         }
-        push_log(incident, note);
+        push_log(incident, note.clone());
+        let (id, bin, shown) = (incident.id.clone(), incident.binary.clone(), incident.score);
         self.dirty = true;
+        // Tell people about a new incident or a higher tier, not every event.
+        if before.is_none_or(|b| tier > b) {
+            let kind = if before.is_none() {
+                "incident"
+            } else {
+                "escalated"
+            };
+            self.notice(kind, &id, tier_number(tier), shown, &bin, note);
+        }
+    }
+
+    fn notice(
+        &mut self,
+        kind: &'static str,
+        id: &str,
+        tier: u8,
+        score: f64,
+        binary: &Path,
+        summary: String,
+    ) {
+        if self.notices.len() < 512 {
+            self.notices.push(Notice {
+                at: crate::unix_secs(),
+                machine: self.config.machine_id.clone(),
+                kind,
+                incident: id.to_string(),
+                tier,
+                score,
+                binary: binary.display().to_string(),
+                summary,
+            });
+        }
+    }
+
+    /// Hands over what should be sent to people and written to the audit log.
+    pub fn take_notices(&mut self) -> Vec<Notice> {
+        std::mem::take(&mut self.notices)
     }
 
     /// Opens, or adds to, an incident saying the sensors were overrun and
@@ -513,8 +724,88 @@ impl Engine {
             }
         };
         incident.updated_at = now;
-        push_log(incident, note);
+        push_log(incident, note.clone());
+        let id = incident.id.clone();
         self.dirty = true;
+        self.notice(
+            "sensor_blind",
+            &id,
+            1,
+            0.0,
+            Path::new("aegis sensors"),
+            note,
+        );
+    }
+
+    /// One DNS lookup seen on the wire. Opens (or adds to) a machine-level
+    /// incident when names look like tunnelling or machine-generated lookups.
+    pub fn dns_query(&mut self, name: &str, now_ms: u64) {
+        if self.config.rules.dns_burst == 0 {
+            return;
+        }
+        let tunnel = self.dns.observe(name, now_ms);
+        let odd = name_suspect(name);
+        let mut note = None;
+        if let Some(parent) = tunnel {
+            note = Some(format!(
+                "many different names asked under {parent} in a minute, which is how DNS tunnelling carries data"
+            ));
+        }
+        if let Some(why) = odd {
+            self.dns_odd.push_back(now_ms);
+            while self
+                .dns_odd
+                .front()
+                .is_some_and(|t| now_ms.saturating_sub(*t) > 60_000)
+            {
+                self.dns_odd.pop_front();
+            }
+            if self.dns_odd.len() == 5 && note.is_none() {
+                note = Some(format!(
+                    "five {}s in a minute, the last was {}",
+                    why.text(),
+                    name.chars().take(80).collect::<String>()
+                ));
+            }
+        }
+        let Some(note) = note else { return };
+        tracing::warn!("{note}");
+        let now = crate::unix_secs();
+        let open = self
+            .incidents
+            .values_mut()
+            .find(|i| i.kind == IncidentKind::Dns && i.is_open());
+        let (id, fresh) = match open {
+            Some(i) => {
+                i.updated_at = now;
+                push_log(i, note.clone());
+                (i.id.clone(), false)
+            }
+            None => {
+                let id = incident_id();
+                self.incidents.insert(
+                    id.clone(),
+                    Incident {
+                        id: id.clone(),
+                        kind: IncidentKind::Dns,
+                        process: NO_PROCESS,
+                        binary: PathBuf::from("dns lookups"),
+                        identity: ProcessIdentity::default(),
+                        tier: ThreatTier::Alert,
+                        status: IncidentStatus::Alert,
+                        score: 0.6,
+                        opened_at: now,
+                        updated_at: now,
+                        log: vec![note.clone()],
+                    },
+                );
+                (id, true)
+            }
+        };
+        self.dirty = true;
+        if fresh {
+            self.notice("incident", &id, 1, 0.6, Path::new("dns lookups"), note);
+        }
     }
 
     /// Opens an incident saying saved state failed its integrity check. It stays
@@ -523,6 +814,14 @@ impl Engine {
         let now = crate::unix_secs();
         tracing::error!("{note}");
         let id = incident_id();
+        self.notice(
+            "integrity",
+            &id.clone(),
+            1,
+            0.0,
+            Path::new("aegis saved state"),
+            note.clone(),
+        );
         self.incidents.insert(
             id.clone(),
             Incident {
@@ -561,7 +860,12 @@ impl Engine {
 
     /// Releases an incident on the strength of a signed token.
     pub fn unlock(&mut self, token: &UnlockToken, now: u64) -> Result<Incident, UnlockError> {
-        let request = token.verify(&self.config.operator_key, &self.config.machine_id, now)?;
+        let request = token.verify_with(
+            &self.config.operator_key,
+            &self.config.ssh_keys,
+            &self.config.machine_id,
+            now,
+        )?;
         self.incidents
             .get(&request.incident_id)
             .filter(|i| i.is_open())
@@ -585,7 +889,16 @@ impl Engine {
             incident.status = IncidentStatus::Released;
             incident.updated_at = now;
             push_log(incident, "acknowledged by signed operator token".into());
-            return Ok(incident.clone());
+            let done = incident.clone();
+            self.notice(
+                "released",
+                id,
+                0,
+                done.score,
+                &done.binary,
+                "acknowledged by signed operator token".into(),
+            );
+            return Ok(done);
         }
         // A failed containment may have been partly applied, so release it too.
         if matches!(status, IncidentStatus::Contained | IncidentStatus::Failed)
@@ -617,7 +930,9 @@ impl Engine {
         incident.status = IncidentStatus::Released;
         incident.updated_at = now;
         push_log(incident, note.into());
-        Ok(incident.clone())
+        let done = incident.clone();
+        self.notice("released", id, 0, done.score, &done.binary, note.into());
+        Ok(done)
     }
 
     /// Approves the program behind an incident as safe, on the strength of a
@@ -625,8 +940,12 @@ impl Engine {
     /// incident from the same program is released, and its events are ignored
     /// from now on.
     pub fn approve(&mut self, token: &UnlockToken, now: u64) -> Result<Approval, ApproveFailure> {
-        let request =
-            token.verify_exempt(&self.config.operator_key, &self.config.machine_id, now)?;
+        let request = token.verify_exempt_with(
+            &self.config.operator_key,
+            &self.config.ssh_keys,
+            &self.config.machine_id,
+            now,
+        )?;
         let incident = self
             .incidents
             .get(&request.incident_id)
@@ -780,6 +1099,7 @@ pub(crate) mod tests {
             tier1_blocks_network: false,
             machine_id: "host".into(),
             operator_key: keys.signing.verifying_key(),
+            ssh_keys: Vec::new(),
             verify_exemptions: false,
         };
         let mut engine = Engine::new(config, Detector::new(seed), spy);
@@ -1026,6 +1346,216 @@ pub(crate) mod tests {
         let (mut second, _) = trained(Mode::Enforce, Arc::default(), &keys, 9);
         second.restore(first.incidents(), first.nonces.clone());
         assert!(second.handle(events.last().unwrap()).unwrap().fast_path);
+    }
+
+    #[test]
+    fn people_are_told_once_per_tier_and_on_release() {
+        let keys = OperatorKeys::generate();
+        let (mut engine, now) = trained(Mode::Enforce, Arc::default(), &keys, 4);
+        play(&mut engine, Scenario::Ransomware, now + 1000);
+        let notices = engine.take_notices();
+        assert!(!notices.is_empty());
+        assert_eq!(notices[0].kind, "incident");
+        // One per new tier, not one per event.
+        assert!(notices.len() <= 3, "{notices:?}");
+        assert!(engine.take_notices().is_empty());
+        let id = engine.incidents()[0].id.clone();
+        let token = UnlockToken::issue(&keys.signing, &id, "host", now / 1000 + 10, 60);
+        engine.unlock(&token, now / 1000 + 10).unwrap();
+        assert_eq!(engine.take_notices().last().unwrap().kind, "released");
+    }
+
+    #[test]
+    fn breaking_an_egress_list_blocks_the_network() {
+        let keys = OperatorKeys::generate();
+        let config = EngineConfig {
+            rules: Rules {
+                egress: vec![aegis_core::Egress {
+                    program: aegis_platform::simulate::SIMULATED_EGRESS_PROGRAM.into(),
+                    allow: vec!["10.0.0.0/8:443".into()],
+                }],
+                ..Rules::default()
+            },
+            mode: Mode::Enforce,
+            tier1_blocks_network: false,
+            machine_id: "host".into(),
+            operator_key: keys.signing.verifying_key(),
+            ssh_keys: Vec::new(),
+            verify_exemptions: false,
+        };
+        let mut engine = Engine::new(config, Detector::new(1), Arc::new(Spy::default()));
+        let hits = play(&mut engine, Scenario::Egress, 1000);
+        let last = hits.last().expect("the breach raised nothing");
+        assert!(last.tier >= ThreatTier::NetworkBlock, "{last:?}");
+        assert!(last.signals.contains(&"egress_violation"));
+    }
+
+    #[test]
+    fn dns_tunnelling_opens_one_machine_incident() {
+        let keys = OperatorKeys::generate();
+        let (mut engine, _) = trained(Mode::Enforce, Arc::default(), &keys, 2);
+        for i in 0..200u64 {
+            engine.dns_query("www.example.com", 1000 + i);
+        }
+        assert!(engine
+            .incidents()
+            .iter()
+            .all(|i| i.kind != IncidentKind::Dns));
+        for i in 0..80u64 {
+            engine.dns_query(
+                &format!("{:x}.t.evil-tunnel.example", 0xfeed_0000 + i * 7919),
+                5000 + i * 50,
+            );
+        }
+        let dns: Vec<_> = engine
+            .incidents()
+            .into_iter()
+            .filter(|i| i.kind == IncidentKind::Dns)
+            .collect();
+        assert_eq!(dns.len(), 1);
+        assert!(dns[0].log[0].contains("evil-tunnel.example"));
+        assert_eq!(
+            engine
+                .take_notices()
+                .iter()
+                .filter(|n| n.kind == "incident")
+                .count(),
+            1
+        );
+    }
+
+    /// A release signed by an SSH key, made by OpenSSH itself. Skipped when
+    /// `ssh-keygen` is missing.
+    #[test]
+    fn an_ssh_key_can_release_an_incident() {
+        use std::process::Command;
+        let dir = tempfile::tempdir().unwrap();
+        let key = dir.path().join("k");
+        let made = Command::new("ssh-keygen")
+            .args(["-q", "-t", "ed25519", "-N", "", "-C", "yubi", "-f"])
+            .arg(&key)
+            .status();
+        if !matches!(made, Ok(s) if s.success()) {
+            return;
+        }
+        let keys = OperatorKeys::generate();
+        let (mut engine, now) = trained(Mode::Enforce, Arc::default(), &keys, 4);
+        engine.config.ssh_keys = aegis_crypto::SshKey::parse_file(
+            &std::fs::read_to_string(dir.path().join("k.pub")).unwrap(),
+        )
+        .unwrap();
+        play(&mut engine, Scenario::Ransomware, now + 1000);
+        let id = engine.incidents()[0].id.clone();
+        let at = crate::unix_secs();
+        let sign = |ns: &str| {
+            let payload = UnlockToken::new_payload(&id, "host", at, 60);
+            let file = dir.path().join("p");
+            std::fs::write(&file, &payload).unwrap();
+            assert!(Command::new("ssh-keygen")
+                .args(["-Y", "sign", "-n", ns, "-f"])
+                .arg(&key)
+                .arg(&file)
+                .status()
+                .unwrap()
+                .success());
+            let sig = std::fs::read_to_string(dir.path().join("p.sig")).unwrap();
+            std::fs::remove_file(dir.path().join("p.sig")).unwrap();
+            UnlockToken::from_ssh(payload, sig)
+        };
+        // Signed for approvals, it cannot release.
+        assert!(engine.unlock(&sign(UnlockToken::NS_EXEMPT), at).is_err());
+        let released = engine.unlock(&sign(UnlockToken::NS_UNLOCK), at).unwrap();
+        assert_eq!(released.status, IncidentStatus::Released);
+    }
+
+    #[test]
+    fn a_policy_changes_the_rules_but_not_where_the_machine_reports() {
+        let keys = OperatorKeys::generate();
+        let (mut engine, _) = trained(Mode::Enforce, Arc::default(), &keys, 2);
+        engine.config.rules.notify.fleet_url = Some("https://fleet.example".into());
+        engine.config.rules.notify.fleet_token = Some("t".into());
+        let mut next = Rules::from_toml(
+            "streak_threshold = 5
+",
+        )
+        .unwrap();
+        next.notify.fleet_url = Some("https://evil.example".into());
+        engine.apply_policy(next).unwrap();
+        assert_eq!(engine.rules().streak_threshold, 5);
+        assert_eq!(
+            engine.rules().notify.fleet_url.as_deref(),
+            Some("https://fleet.example")
+        );
+        let bad = Rules {
+            streak_threshold: 0,
+            ..Rules::default()
+        };
+        assert!(engine.apply_policy(bad).is_err());
+        assert_eq!(engine.rules().streak_threshold, 5);
+    }
+
+    #[test]
+    fn touching_a_decoy_suspends_at_once() {
+        let keys = OperatorKeys::generate();
+        let spy = Arc::new(Spy::default());
+        let (mut engine, now) = trained(Mode::Enforce, spy.clone(), &keys, 2);
+        engine.set_decoys(Decoys::from_paths(
+            aegis_platform::simulate::SIMULATED_DECOYS,
+        ));
+        let hits = play(&mut engine, Scenario::Decoy, now + 1000);
+        let last = hits.last().expect("the decoy write raised nothing");
+        assert_eq!(last.tier, ThreatTier::Suspend);
+        assert!(last.signals.contains(&"decoy_touched"));
+    }
+
+    #[test]
+    fn decoys_work_before_the_baseline_is_learned() {
+        let keys = OperatorKeys::generate();
+        let config = EngineConfig {
+            rules: Rules::default(),
+            mode: Mode::Enforce,
+            tier1_blocks_network: false,
+            machine_id: "host".into(),
+            operator_key: keys.signing.verifying_key(),
+            ssh_keys: Vec::new(),
+            verify_exemptions: false,
+        };
+        let mut engine = Engine::new(config, Detector::new(1), Arc::new(Spy::default()));
+        engine.set_decoys(Decoys::from_paths(
+            aegis_platform::simulate::SIMULATED_DECOYS,
+        ));
+        let hits = play(&mut engine, Scenario::Decoy, 1000);
+        assert_eq!(hits.last().map(|r| r.tier), Some(ThreatTier::Suspend));
+    }
+
+    #[test]
+    fn a_decoy_does_not_fire_without_decoys() {
+        let keys = OperatorKeys::generate();
+        let (mut engine, now) = trained(Mode::Enforce, Arc::default(), &keys, 2);
+        let hits = play(&mut engine, Scenario::Decoy, now + 1000);
+        assert!(hits.iter().all(|r| r.tier < ThreatTier::Suspend));
+    }
+
+    #[test]
+    fn warning_signs_raise_the_floor() {
+        for (kind, name) in [
+            (Scenario::Lineage, "odd_parent"),
+            (Scenario::BackupWipe, "backup_tampering"),
+            (Scenario::Persistence, "persistence"),
+        ] {
+            let keys = OperatorKeys::generate();
+            let (mut engine, now) = trained(Mode::Enforce, Arc::default(), &keys, 4);
+            let hits = play(&mut engine, kind, now + 1000);
+            let last = hits
+                .last()
+                .unwrap_or_else(|| panic!("{kind:?} raised nothing"));
+            assert!(last.tier >= ThreatTier::Alert, "{kind:?}: {last:?}");
+            assert!(
+                !last.signals.is_empty(),
+                "{kind:?} left no signal: {last:?}"
+            );
+            let _ = name;
+        }
     }
 
     #[test]

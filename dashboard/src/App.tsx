@@ -102,6 +102,12 @@ function Simulator({ token }: { token: string }) {
           ["renamer", "Rename sweep"],
           ["beacon", "Reverse-shell beacon"],
           ["spike", "False alarm"],
+          ["decoy", "Touch a decoy"],
+          ["lineage", "Browser starts a shell"],
+          ["backup-wipe", "Backups deleted"],
+          ["persistence", "Planted a cron job"],
+          ["egress", "Broke its egress list"],
+          ["dns-tunnel", "DNS tunnelling"],
         ].map(([id, label]) => (
           <Button key={id} size="sm" variant="secondary" onClick={() => run(id)}>
             {label}

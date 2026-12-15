@@ -100,6 +100,7 @@ fn describe(
         timestamp_ms: now_ms(),
         binary: info.binary,
         identity: info.identity,
+        parent_binary: info.parent_binary,
         kind: EventKind::FileWrite {
             path,
             entropy: content.entropy,

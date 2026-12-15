@@ -13,6 +13,20 @@ The protected machine only holds the **public** halves. It can check that a toke
 
 **Back up the secret keys somewhere offline.** If you lose the operator key, Aegis cannot release a contained program. A root user can still stop a frozen program, and you can reinstall with new keys (`install.sh --uninstall --force`, then install again).
 
+## Signing with a hardware key
+
+Instead of (or as well as) the operator key file, a YubiKey or any FIDO2 key that OpenSSH supports can sign unlock and approval tokens. The private key never leaves the device, and every signature needs a touch.
+
+```
+ssh-keygen -t ed25519-sk -f ~/.ssh/aegis_sk        # once, on your own computer
+aegisd ssh-key add --pub-file aegis_sk.pub         # on the protected machine, then restart aegisd
+aegisd sign-unlock --ssh-key ~/.ssh/aegis_sk --incident-id ID --machine-id M
+```
+
+The signature is made with `ssh-keygen -Y sign`, so the touch prompt comes from OpenSSH. Aegis checks the signature itself. A signature made for an unlock cannot approve a program, and the other way round, because each is signed under its own name (`aegis-unlock-v1`, `aegis-exempt-v1`). For a hardware key the touch flag must be set.
+
+**Tested:** ordinary `ssh-ed25519` keys, with signatures made by the real OpenSSH. **Not yet tested on a physical key:** the `sk-ssh-ed25519@openssh.com` path follows the OpenSSH specification and is covered by tests built from it, but nobody has run it against a real YubiKey yet. RSA and ECDSA keys are refused.
+
 ## What a signed token proves
 
 A token is a short message ("release incident X on machine Y, valid until T") signed with your operator key (Ed25519). The daemon checks the signature, the machine, the incident, the expiry (at most an hour), and that it has not been used before. Release tokens and approval tokens use different signing purposes, so one cannot stand in for the other.

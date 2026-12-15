@@ -1,5 +1,49 @@
 # Changelog
 
+## 2026-12-15 WCAST: Windows detection agent, macOS unverified (unreleased)
+
+- On Windows and macOS `aegisd daemon --watch FOLDER` now runs, using the system's file change notifications (`notify`). Events carry real entropy, magic-number and rename information, and feed the same scoring, decoys, alerts and fleet reporting. They cannot name the program, so everything is attributed to "host activity"; nothing can be contained, so it is dry run only. Tested on Windows with real file changes.
+- Decoys are now planted before the sensors start, so the daemon's own writes are never counted.
+
+## 2026-12-15 WCAST: version 0.4.0
+
+- Version 0.4.0: warning signs, network watch, alerts, audit log, hardware keys, second opinion, test harness, fleet server and signed policy, the Windows and macOS detection agent, and attested builds. Everything under "unreleased" below up to the 0.3.0 entry is part of it. Opt-in telemetry moved to 0.5.0.
+
+## 2026-12-15 WCAST: fleet server and signed policy (unreleased)
+
+- **Signed policy.** `aegisd policy-sign` signs a rules file with the operator key. Agents check the signature, the rules and a rising version, then apply it; the machine's own `[notify]` section is never replaced. The one in force is saved as `applied-policy.json` and checked again at start.
+- **Fleet server.** `aegisd fleet init|serve|status|publish`. Agents report alerts and check in once a minute (`notify.fleet_url`, `fleet_token`). It holds no signing key, so a hacked server cannot change what agents do. Roles: agent, viewer, admin; sign-in by token or by an SSO proxy header trusted only from loopback. No web page yet, no built-in OIDC, plain HTTP behind a TLS proxy.
+
+## 2026-12-15 WCAST: hardware keys, second opinion and the test harness (unreleased)
+
+- **Hardware keys.** A YubiKey or other OpenSSH key can sign unlock and approval tokens: `aegisd ssh-key add`, `sign-unlock --ssh-key`, `sign-exempt --ssh-key`. Aegis verifies the OpenSSH signature itself (`ssh-ed25519` and `sk-ssh-ed25519@openssh.com`, touch required), under separate names for unlock and approval. Tested with real OpenSSH signatures; the hardware key path is built from the specification and not yet tried on a physical key.
+- **Second opinion.** A random forest (in `aegis-ml`) trained by `aegis-bench train` is built in. When an already risky event gets 90 percent or more from it, Aegis raises an alert and logs `second_opinion`. It never lowers a score or contains alone. `second_opinion = false` turns it off.
+- **Test harness.** New crate `aegis-bench`: `run` plays eleven attack imitations over many seeds and reports caught, contained, events to detect and false alarms; CI runs it with `--check`. Results are in `docs/BENCHMARKS.md`, with their limits.
+
+## 2026-12-15 WCAST: signed releases and a parts list (unreleased)
+
+- Release builds now get a GitHub build-provenance attestation (`gh attestation verify`) and an SPDX parts list (`aegisd-sbom.spdx.json`), both covered by `SHA256SUMS`. New docs page "Verifying a download". Package repositories and an outside audit are not done; the page says so.
+
+## 2026-12-15 WCAST: network watch (unreleased)
+
+- **Egress lists.** `[[egress]]` in the rules names where a program may connect. A connection outside the list raises the program to the network-block tier at once and is logged as `egress_violation`.
+- **DNS watch** (`aegisd daemon --dns`, Linux, root). Questions are read from the wire with a packet socket. Many different names under one domain in a minute, or runs of long random-looking names, open one machine-level "dns" incident. It cannot name the program. `dns_burst` in the rules sets the limit; 0 turns it off.
+- Simulator scenarios and dashboard buttons for both.
+
+## 2026-12-15 WCAST: alerts, audit log and restore (unreleased)
+
+- **Alerts that reach people.** A `[notify]` section in the rules sends incidents to webhooks (JSON, or Slack/Mattermost/Teams/Discord text), to syslog over UDP (RFC 5424, CEF or JSON) and by plain SMTP. A separate thread sends; failures are retried and logged. One message per new incident or higher tier. `aegisd notify-test --rules FILE` sends a test.
+- **Tamper-evident audit log.** `audit.log` in the state folder, each line checksummed (HMAC-SHA256) with the one before it. `aegisd audit verify [--expect-last CHECKSUM]` and `audit show`. A broken log is kept aside and a new chain starts.
+- **One-click restore.** `GET /api/incidents/{id}/vault` and `POST /api/incidents/{id}/restore` copy the guard's saved files to `restored/<id>` in the state folder; the dashboard shows a button.
+
+## 2026-12-15 WCAST: warning signs (unreleased)
+
+- **Decoy files** (`--decoys`, `aegisd decoys list|remove`). Believable bait files are planted in the watched folders; a program that changes one is suspended at once, even while the baseline is still being learned. Real files are never overwritten.
+- **Process lineage.** The parent program is recorded with each process; a browser, office program or PDF reader that starts a shell, interpreter or downloader raises an alert floor.
+- **Backup tampering.** Deleting or rewriting files in backup folders raises an alert; five in a minute reach suspend level.
+- **Persistence.** New cron jobs, systemd units, shell start-up files, SSH keys and similar, written by a program not in `persistence_trusted`, raise an alert. Those places are now watched automatically.
+- Signs are written in the incident log and in the API record (`signals`). New simulator scenarios and dashboard buttons for each; new rules `decoys`, `decoy_folders`, `backup_paths`, `lineage*`, `persistence_*`; new docs page "Warning signs".
+
 ## 2026-12-15 WCAST: version 0.3.0 and the documentation site
 
 - Version 0.3.0: the inline guard, the vault and signed saved state (see the entry below), released.

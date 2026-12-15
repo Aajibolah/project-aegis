@@ -254,6 +254,9 @@ pub struct Rules {
     /// Names asked under one domain within a minute that count as DNS
     /// tunnelling. 0 turns DNS watching off (it needs root and `--dns`).
     pub dns_burst: usize,
+    /// Use the trained forest as a second opinion. It can only raise an
+    /// already risky event to an alert.
+    pub second_opinion: bool,
 }
 
 /// Unix-style text of a path, so rules written for the protected machine
@@ -421,6 +424,7 @@ impl Default for Rules {
             notify: Notify::default(),
             egress: Vec::new(),
             dns_burst: 40,
+            second_opinion: true,
         }
     }
 }

@@ -1,5 +1,11 @@
 # Changelog
 
+## 2026-12-15 WCAST: hardware keys, second opinion and the test harness (unreleased)
+
+- **Hardware keys.** A YubiKey or other OpenSSH key can sign unlock and approval tokens: `aegisd ssh-key add`, `sign-unlock --ssh-key`, `sign-exempt --ssh-key`. Aegis verifies the OpenSSH signature itself (`ssh-ed25519` and `sk-ssh-ed25519@openssh.com`, touch required), under separate names for unlock and approval. Tested with real OpenSSH signatures; the hardware key path is built from the specification and not yet tried on a physical key.
+- **Second opinion.** A random forest (in `aegis-ml`) trained by `aegis-bench train` is built in. When an already risky event gets 90 percent or more from it, Aegis raises an alert and logs `second_opinion`. It never lowers a score or contains alone. `second_opinion = false` turns it off.
+- **Test harness.** New crate `aegis-bench`: `run` plays eleven attack imitations over many seeds and reports caught, contained, events to detect and false alarms; CI runs it with `--check`. Results are in `docs/BENCHMARKS.md`, with their limits.
+
 ## 2026-12-15 WCAST: network watch (unreleased)
 
 - **Egress lists.** `[[egress]]` in the rules names where a program may connect. A connection outside the list raises the program to the network-block tier at once and is logged as `egress_violation`.

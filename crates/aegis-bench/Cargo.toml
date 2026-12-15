@@ -1,0 +1,24 @@
+[package]
+name = "aegis-bench"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+description = "Attack simulators and published detection and false-alarm rates for Aegis"
+
+[dependencies]
+aegis-core.workspace = true
+aegis-ml.workspace = true
+aegis-crypto.workspace = true
+aegis-platform.workspace = true
+aegis-daemon.workspace = true
+anyhow.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+rand.workspace = true
+clap = { version = "4", features = ["derive"] }
+
+[[bin]]
+name = "aegis-bench"
+path = "src/main.rs"

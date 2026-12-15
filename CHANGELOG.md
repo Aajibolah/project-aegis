@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026-12-16 WCAST: SSH password guessing, docs menu, roadmap rewrite (unreleased)
+
+- **SSH password guessing.** On Linux the daemon follows sshd's log and opens an incident after `ssh_fail_burst` (default 10) failed logins from one address in a minute, and raises it if that address then gets in. Alert only. The simulator has an **SSH password guessing** button.
+- **Website.** A menu button replaces the sideways page list in the docs on small screens. The roadmap page and timeline are rewritten.
+
 ## 2026-12-15 WCAST: fleet web page (unreleased)
 
 - **Fleet web page.** The fleet server now serves a page at `/`: machines with online or quiet state, policy version and alert counts, a filterable alert list, and (for admins) publishing a signed `policy.json`. Sign in with a viewer or admin token (kept in the tab only) or through the SSO proxy. Plain files, no build step; alert text is shown as text only and a strict content policy blocks anything but the server's own script and style. New `GET /fleet/whoami`. Policy signing stays offline.

@@ -12,13 +12,18 @@ What Aegis does today, what is being worked on, and what is waiting on something
 | 0.3.0 | Inline guard and vault of safe copies, signed saved state with a TPM-ready key, documentation site |
 | 0.4.0 | Decoy files, lineage, backup and persistence signs, egress lists and DNS watch, alerts, tamper-evident audit log, hardware keys, second-opinion forest, `aegis-bench`, fleet server with signed policy, detection-only Windows agent, signed build attestations and parts list |
 
-## Next (0.5.0)
+## In development (0.5.0)
 
-- **A quiet week on real machines.** Run in dry run on two Linux machines, look at every alarm, tune from what turns up.
-- **Opt-in telemetry** (built). Off by default, one setting to turn on, `aegisd telemetry show` prints the exact message first. Totals only; never file names, program names, addresses or contents.
-- **More warning signs.** Snapshot deletion, new accounts and enabled services by command (built, Linux). SSH brute forcing is still to do.
+Implemented and awaiting release:
 
-## After that
+- Command-line monitoring for snapshot deletion, account creation and service enablement (Linux).
+- SSH password-guessing detection from authentication logs (Linux).
+- Fleet web console.
+- Opt-in telemetry: disabled by default, aggregate counts only; `aegisd telemetry show` prints the message.
+
+Required before release: validation in dry-run mode on production hosts, with false-positive tuning.
+
+## Planned
 
 - Tests against realistic attacks in an isolated virtual machine, with recorded detection and false-alarm rates.
 - eBPF sensors, see [EBPF.md](EBPF.md).
@@ -27,14 +32,14 @@ What Aegis does today, what is being worked on, and what is waiting on something
 - TLS connection fingerprints (JA3/JA4).
 - Built-in OIDC sign-in for the fleet server (a proxy does it today).
 
-## Needs outside help
+## Under evaluation
 
 - Stopping programs on Windows (a signed driver) and macOS (Apple's Endpoint Security permission).
 - A FIDO2 key test on a physical device.
 - Package repositories (apt, dnf, Homebrew, winget).
 - An outside security audit.
 
-## Known limits
+## Current limitations
 
 - Every benchmark number comes from imitation attacks.
 - The second-opinion forest is trained on simulator data only. It can raise an alert and never contains or lowers a score.

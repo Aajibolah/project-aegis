@@ -318,6 +318,9 @@ pub struct Rules {
     /// Names asked under one domain within a minute that count as DNS
     /// tunnelling. 0 turns DNS watching off (it needs root and `--dns`).
     pub dns_burst: usize,
+    /// Failed SSH logins from one address within a minute that count as
+    /// password guessing. 0 turns the SSH watch off (Linux, needs the logs).
+    pub ssh_fail_burst: usize,
     /// Use the trained forest as a second opinion. It can only raise an
     /// already risky event to an alert.
     pub second_opinion: bool,
@@ -492,6 +495,7 @@ impl Default for Rules {
             telemetry: Telemetry::default(),
             egress: Vec::new(),
             dns_burst: 40,
+            ssh_fail_burst: 10,
             second_opinion: true,
             command_watch: true,
         }

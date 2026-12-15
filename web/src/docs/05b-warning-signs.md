@@ -28,6 +28,8 @@ A new cron job, systemd unit, `rc.local`, `ld.so.preload`, shell start-up file o
 
 ## Risky commands
 
+*Coming in version 0.5.0: available if you build from the `develop` branch, not in the {{VERSION}} download.*
+
 On Linux, Aegis hears when a program starts and looks at its command line. Only a short list of known risky actions is reported, and each raises an alert (never containment on its own):
 
 - **Removing snapshots or backups:** `lvremove`, `vgremove`, `zfs destroy`, `btrfs subvolume delete`, `snapper delete`, and the Windows and macOS equivalents (`vssadmin delete shadows`, `wbadmin delete`, `tmutil delete`).
@@ -35,6 +37,14 @@ On Linux, Aegis hears when a program starts and looks at its command line. Only 
 - **Turning on a service:** `systemctl enable` or `link`, `update-rc.d`, `chkconfig ... on`.
 
 Only the program and its first few arguments are kept, and whatever follows a password-like option is replaced with `***`. An administrator doing real work matches too, so approve the program or switch it off with `command_watch = false`. With root, the kernel reports every start, even a command that lasts a few milliseconds. Without root Aegis scans every 100 ms and can miss very short commands. Only Linux reports these; the dashboard has a **Risky command run** button to see one.
+
+## SSH password guessing
+
+*Coming in version 0.5.0: available if you build from the `develop` branch, not in the {{VERSION}} download.*
+
+On Linux, Aegis follows sshd's log (`/var/log/auth.log`, `/var/log/secure`, or the journal). Ten failed logins from one address within a minute open an incident. If that address then logs in successfully within ten minutes, the incident's score rises and a second alert is sent. Change the threshold with `ssh_fail_burst`; `0` turns it off.
+
+Aegis alerts and does not block the address. Keep a tool such as fail2ban or your firewall for blocking. The daemon needs permission to read the log. Slow guessing, spread over many addresses or with long pauses, is not detected.
 
 ## Limits
 

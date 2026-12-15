@@ -5,6 +5,7 @@ pub mod entropy;
 pub mod features;
 pub mod rules;
 pub mod signals;
+pub mod ssh;
 pub mod types;
 
 pub use features::{FeatureVector, Model, ProcessWindow, DIMS};

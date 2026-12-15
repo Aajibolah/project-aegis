@@ -38,6 +38,8 @@ Agents fetch it within a minute, verify it, check the rules are valid, and apply
 
 ## The web page
 
+*Coming in version 0.5.0: available if you build from the `develop` branch, not in the {{VERSION}} download.*
+
 Open the server's address in a browser (`https://fleet.example.com/`). Sign in with a viewer or admin token, or let your SSO proxy do it. You see every machine and whether it is online, quiet or slow to check in, the policy version each runs, and a filterable list of alerts. An admin can also choose a `policy.json` and publish it; the server still checks the signature and that the version rises.
 
 ![The fleet page showing three machines and their alerts](/dashboard/17-fleet-page.png)

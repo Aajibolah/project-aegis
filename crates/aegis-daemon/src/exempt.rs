@@ -283,7 +283,7 @@ mod tests {
             "/usr/bin/perl",
             "/bin/bash",
             "/usr/bin/node",
-            "C:/Windows/System32/cmd.exe",
+            "/mnt/c/Windows/System32/cmd.exe",
         ] {
             assert!(
                 matches!(

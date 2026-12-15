@@ -19,6 +19,11 @@ beacon_history_ms = 1800000
 # Dropped sensor events per minute that open a "sensor blind" incident.
 dropped_events_alert = 100
 
+# Folders whose file activity is ignored, whichever program causes it. Use it
+# for build output and scratch space, and keep each one narrow: nothing that
+# happens inside is watched. It must be at least two levels deep.
+# exempt_folders = ["/home/me/project/target"]
+
 # Programs that are never scored or contained. They match on the full path the
 # kernel reports, never on the file name, and an entry is ignored if a non-root
 # user could replace the file or any folder above it. Add `sha256 = "..."` to

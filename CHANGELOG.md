@@ -1,5 +1,11 @@
 # Changelog
 
+## 2026-12-15 WCAST: version 0.2.1
+
+- Added `exempt_folders` to the rules: file activity inside narrow folders (at least two levels deep, whole names only) is ignored. A rename out of such a folder is still watched.
+- `main` now requires the Rust (Linux, Windows) and Linux enforcement checks as well as the web check.
+- Released 0.2.1 with the Approve program button.
+
 ## 2026-12-15 WCAST: approve a program from an incident
 
 - Added an **Approve program** button to each incident in the dashboard, for false alarms that should not come back. Aegis stops watching that program, pinned to the SHA-256 of the file as it is when approved, so a changed file is watched again.

@@ -232,6 +232,7 @@ async fn exemptions(State(app): State<App>) -> Response {
     let engine = app.engine();
     Json(json!({
         "configured": engine.rules().exempt,
+        "folders": engine.rules().exempt_folders,
         "approved": engine.approvals(),
     }))
     .into_response()

@@ -21,3 +21,11 @@ describe("format helpers", () => {
     expect([5, 65, 3700].map(duration)).toEqual(["5s", "1m 5s", "1h 1m"])
   })
 })
+
+describe("approving a program", () => {
+  it("names the matching signing command and tool in its errors", async () => {
+    const { signExemptCommand } = await import("./format")
+    expect(signExemptCommand("inc-1", "m1")).toBe("aegisd sign-exempt --key operator.key --incident-id inc-1 --machine-id m1")
+    expect(() => parseUnlockToken("nope", "inc-1", "sign-exempt")).toThrow(/sign-exempt/)
+  })
+})

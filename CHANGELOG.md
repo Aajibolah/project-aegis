@@ -1,5 +1,13 @@
 # Changelog
 
+## 2026-12-15 WCAST: approve a program from an incident
+
+- Added an **Approve program** button to each incident in the dashboard, for false alarms that should not come back. Aegis stops watching that program, pinned to the SHA-256 of the file as it is when approved, so a changed file is watched again.
+- It needs a token signed with the operator key (`aegisd sign-exempt`), made with a separate signing purpose, so a release token cannot approve a program and the other way round. The dashboard token alone cannot approve anything.
+- Refused: shells and scripting languages (python, perl, node, bash, cmd, powershell and similar), which would exempt every script they run, and files that a normal user could replace.
+- Approvals are saved in `approvals.json` and survive restarts. An "Approved programs" list shows them, and **Watch again** withdraws one with the dashboard token alone, because that only makes Aegis stricter.
+- New API: `POST /api/incidents/{id}/approve`, `GET /api/exemptions`, `POST /api/exemptions/revoke`.
+
 ## 2026-12-14 15:25 WCAST
 
 - Updated the landing page for version 0.2.0: download links, install steps with keys made off the machine, full-path exemptions and key handling in the safeguards, roadmap and FAQ.

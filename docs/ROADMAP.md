@@ -17,7 +17,7 @@ Ordered by what stands between the preview and something you can rely on. Backgr
 | # | Item | Why | Done when |
 |---|---|---|---|
 | 1 | Dry-run soak on real machines | Detection has only met synthetic behaviour | A week without unexplained incidents on at least two machines, within resource targets |
-| 2 | Tuning from the soak | Real workloads will find false positives | Per-path and per-binary exceptions an operator can add from an incident |
+| 2 | Tuning from the soak | Real workloads will find false positives | Per-program exceptions from an incident are built (the "Approve program" button). Still to do: per-path exceptions and tuning from what the soak finds |
 | 3 | Test against realistic attack samples | Shows whether it works at all against real tradecraft | Recorded detection and false-positive rates from an isolated VM |
 | 4 | eBPF sensors and in kernel blocking, see [EBPF.md](EBPF.md) | Today containment follows detection by a short delay | A contained process is denied inside the system call |
 | 5 | Copy-on-write quarantine | Tier 1 only alerts today | Research spike passes and crash tests lose no data |

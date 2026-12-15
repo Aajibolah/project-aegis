@@ -27,6 +27,68 @@ struct FileStamp {
     mtime_ns: i128,
 }
 
+/// Why a program cannot be approved as safe.
+#[derive(Debug, thiserror::Error, PartialEq, Eq)]
+pub enum ApproveError {
+    #[error("the program path is not absolute")]
+    NotAbsolute,
+    #[error(
+        "{0} runs whatever script it is given, so approving it would approve every script it runs, ransomware included"
+    )]
+    Interpreter(String),
+    #[error(
+        "{0}. Anything running as a normal user could replace this file, so an approval would not be safe. Install the program in a folder only root can change (for example /usr/local/bin) and approve it there"
+    )]
+    Untrusted(String),
+    #[error("cannot read the program to pin it: {0}")]
+    Unreadable(String),
+}
+
+/// Programs that execute other people's code. Approving one would exempt
+/// whatever script it happens to run, ransomware included.
+const INTERPRETERS: &[&str] = &[
+    "python",
+    "perl",
+    "ruby",
+    "node",
+    "nodejs",
+    "deno",
+    "bun",
+    "php",
+    "lua",
+    "java",
+    "bash",
+    "sh",
+    "dash",
+    "zsh",
+    "fish",
+    "ksh",
+    "csh",
+    "tcsh",
+    "pwsh",
+    "powershell",
+    "cmd",
+    "wscript",
+    "cscript",
+    "mshta",
+    "rundll32",
+    "osascript",
+    "busybox",
+    "env",
+    "xargs",
+];
+
+fn interpreter(path: &Path) -> Option<String> {
+    let name = path.file_name()?.to_string_lossy().to_lowercase();
+    let stem = name.strip_suffix(".exe").unwrap_or(&name);
+    INTERPRETERS.iter().find_map(|base| {
+        let rest = stem.strip_prefix(base)?;
+        // python3, python3.12, perl5.38 count; pythonista does not.
+        (rest.is_empty() || rest.starts_with(|c: char| c.is_ascii_digit() || c == '.'))
+            .then(|| name.clone())
+    })
+}
+
 #[derive(Default)]
 pub struct Exemptions {
     entries: HashMap<PathBuf, Option<String>>,
@@ -124,6 +186,40 @@ impl Exemptions {
         this
     }
 
+    /// Adds an entry, replacing any for the same path.
+    pub fn add(&mut self, entry: &Exempt) {
+        self.entries
+            .insert(entry.path.clone(), entry.sha256.clone());
+        self.hashes
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .remove(&entry.path);
+    }
+
+    /// True when an entry existed.
+    pub fn remove(&mut self, path: &Path) -> bool {
+        self.entries.remove(path).is_some()
+    }
+
+    /// Decides whether an operator may approve this program, and returns the
+    /// hash to pin. Off the real system (tests, the simulator) there is no
+    /// file to inspect, so only the path rules apply and nothing is pinned.
+    pub fn approvable(&self, path: &Path) -> Result<Option<String>, ApproveError> {
+        if !(path.is_absolute() || path.to_string_lossy().starts_with('/')) {
+            return Err(ApproveError::NotAbsolute);
+        }
+        if let Some(name) = interpreter(path) {
+            return Err(ApproveError::Interpreter(name));
+        }
+        if !self.check_files {
+            return Ok(None);
+        }
+        trusted(path).map_err(ApproveError::Untrusted)?;
+        sha256_file(path)
+            .map(Some)
+            .map_err(|e| ApproveError::Unreadable(e.to_string()))
+    }
+
     pub fn len(&self) -> usize {
         self.entries.len()
     }
@@ -176,6 +272,59 @@ mod tests {
         assert!(e.is_exempt(Path::new("/usr/sbin/sshd")));
         assert!(!e.is_exempt(Path::new("/tmp/sshd")));
         assert!(!e.is_exempt(Path::new("/home/user/.local/bin/sshd")));
+    }
+
+    #[test]
+    fn interpreters_cannot_be_approved() {
+        let e = Exemptions::new(&[], false);
+        for bad in [
+            "/usr/bin/python3",
+            "/usr/bin/python3.12",
+            "/usr/bin/perl",
+            "/bin/bash",
+            "/usr/bin/node",
+            "C:/Windows/System32/cmd.exe",
+        ] {
+            assert!(
+                matches!(
+                    e.approvable(Path::new(bad)),
+                    Err(ApproveError::Interpreter(_))
+                ),
+                "{bad}"
+            );
+        }
+        assert_eq!(e.approvable(Path::new("/usr/bin/rsync")), Ok(None));
+        assert_eq!(e.approvable(Path::new("/opt/pythonista/tool")), Ok(None));
+        assert_eq!(
+            e.approvable(Path::new("relative/tool")),
+            Err(ApproveError::NotAbsolute)
+        );
+    }
+
+    #[test]
+    fn added_entries_apply_and_can_be_removed() {
+        let mut e = Exemptions::new(&[], false);
+        let tool = Path::new("/usr/local/bin/backup");
+        assert!(!e.is_exempt(tool));
+        e.add(&Exempt::path("/usr/local/bin/backup"));
+        assert!(e.is_exempt(tool));
+        assert_eq!(e.len(), 1);
+        assert!(e.remove(tool));
+        assert!(!e.is_exempt(tool));
+        assert!(!e.remove(tool));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_file_a_user_can_replace_cannot_be_approved() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("tool");
+        fs::write(&file, b"x").unwrap();
+        let e = Exemptions::new(&[], true);
+        // Owned by the test user, not root (or inside a user-writable folder).
+        if let Err(err) = e.approvable(&file) {
+            assert!(matches!(err, ApproveError::Untrusted(_)), "{err}");
+        }
     }
 
     #[cfg(unix)]

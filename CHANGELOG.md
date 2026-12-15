@@ -1,5 +1,11 @@
 # Changelog
 
+## 2026-12-15 WCAST: network watch (unreleased)
+
+- **Egress lists.** `[[egress]]` in the rules names where a program may connect. A connection outside the list raises the program to the network-block tier at once and is logged as `egress_violation`.
+- **DNS watch** (`aegisd daemon --dns`, Linux, root). Questions are read from the wire with a packet socket. Many different names under one domain in a minute, or runs of long random-looking names, open one machine-level "dns" incident. It cannot name the program. `dns_burst` in the rules sets the limit; 0 turns it off.
+- Simulator scenarios and dashboard buttons for both.
+
 ## 2026-12-15 WCAST: alerts, audit log and restore (unreleased)
 
 - **Alerts that reach people.** A `[notify]` section in the rules sends incidents to webhooks (JSON, or Slack/Mattermost/Teams/Discord text), to syslog over UDP (RFC 5424, CEF or JSON) and by plain SMTP. A separate thread sends; failures are retried and logged. One message per new incident or higher tier. `aegisd notify-test --rules FILE` sends a test.

@@ -318,6 +318,18 @@ async fn simulate(State(app): State<App>, Path(name): Path<String>) -> Response 
             "the daemon is not running in simulate mode",
         );
     };
+    if name == "dns-tunnel" {
+        // DNS findings come from lookups, not process events.
+        let app = app.clone();
+        tokio::spawn(async move {
+            for i in 0..60u64 {
+                let host = format!("{:x}.t.evil-tunnel.example", 0xfeed_0000_u64 + i * 7919);
+                app.engine().dns_query(&host, crate::unix_ms());
+                tokio::time::sleep(std::time::Duration::from_millis(40)).await;
+            }
+        });
+        return (StatusCode::ACCEPTED, Json(json!({ "started": name }))).into_response();
+    }
     let Some(kind) = Scenario::parse(&name) else {
         return error(StatusCode::NOT_FOUND, "unknown scenario");
     };

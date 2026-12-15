@@ -97,6 +97,20 @@ pub fn start_sensors(watch: &[PathBuf], sink: EventSink) -> Result<Vec<String>, 
     }
 }
 
+/// Starts reading DNS questions off the wire (Linux, root). Each is sent as
+/// the name and the time in unix milliseconds.
+pub fn start_dns(sender: SyncSender<(String, u64)>) -> Result<String, PlatformError> {
+    #[cfg(target_os = "linux")]
+    {
+        linux::start_dns(sender)
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = sender;
+        Err(PlatformError::Unsupported("DNS monitoring"))
+    }
+}
+
 /// The enforcing responder for this platform.
 pub fn system_responder() -> Result<Arc<dyn Responder>, PlatformError> {
     #[cfg(target_os = "linux")]

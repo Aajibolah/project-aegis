@@ -75,3 +75,10 @@ path = "/usr/local/bin/aegisd"
 # email_from = "aegis@myhost"
 # email_to = ["ops@example.com"]
 # min_tier = 1
+
+# Where a program may connect. Anything else blocks its network at once.
+# [[egress]]
+# program = "/usr/local/bin/backup-agent"
+# allow = ["10.0.0.0/8:443", "203.0.113.7"]
+# DNS tunnelling: names under one domain in a minute (needs --dns). 0 = off.
+# dns_burst = 40

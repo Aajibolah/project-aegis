@@ -121,6 +121,13 @@
   line-height: 1.7;
   color: var(--foreground);
 }
+.doc img {
+  display: block;
+  max-width: 100%;
+  height: auto;
+  border: 1px solid var(--border);
+  border-radius: 0.75rem;
+}
 .doc > * + * {
   margin-top: 1rem;
 }

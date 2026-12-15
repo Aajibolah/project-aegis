@@ -83,7 +83,8 @@ fn describe_write(path: &Path) -> Option<EventKind> {
 /// Turns one change notification into events.
 #[derive(Default)]
 struct Seen {
-    recent: HashMap<PathBuf, Instant>,
+    /// When a file last produced an event, and how big it was then.
+    recent: HashMap<PathBuf, (Instant, u64)>,
     /// The old name of a rename whose new name has not arrived yet. Windows
     /// reports the two ends as separate notifications; macOS does not say
     /// which end is which, so the one that no longer exists is the old name.
@@ -92,11 +93,14 @@ struct Seen {
 
 fn translate(change: &notify::Event, seen: &mut Seen) -> Vec<SecurityEvent> {
     let recent = &mut seen.recent;
+    // The same file changing again is one event, unless it grew or shrank:
+    // a create is often reported before its data has been written.
     let mut quiet = |p: &PathBuf| -> bool {
         let now = Instant::now();
-        recent.retain(|_, t| now.duration_since(*t) < Duration::from_secs(5));
-        match recent.insert(p.clone(), now) {
-            Some(before) => now.duration_since(before) >= SAME_FILE,
+        let len = std::fs::metadata(p).map_or(0, |m| m.len());
+        recent.retain(|_, (t, _)| now.duration_since(*t) < Duration::from_secs(5));
+        match recent.insert(p.clone(), (now, len)) {
+            Some((before, was)) => now.duration_since(before) >= SAME_FILE || was != len,
             None => true,
         }
     };

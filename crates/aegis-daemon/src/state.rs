@@ -177,7 +177,7 @@ impl StateDir {
     /// The key that signs saved state. A systemd credential named
     /// `baseline.key` wins, because it can be sealed to the machine's TPM and
     /// then never sits on disk in the clear; otherwise a root-only file here.
-    fn integrity_key(&self) -> Result<Vec<u8>> {
+    pub fn integrity_key(&self) -> Result<Vec<u8>> {
         if let Some(dir) = std::env::var_os("CREDENTIALS_DIRECTORY") {
             let path = Path::new(&dir).join("baseline.key");
             if let Ok(bytes) = fs::read(&path) {

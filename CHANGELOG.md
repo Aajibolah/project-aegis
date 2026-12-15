@@ -1,5 +1,11 @@
 # Changelog
 
+## 2026-12-15 WCAST: alerts, audit log and restore (unreleased)
+
+- **Alerts that reach people.** A `[notify]` section in the rules sends incidents to webhooks (JSON, or Slack/Mattermost/Teams/Discord text), to syslog over UDP (RFC 5424, CEF or JSON) and by plain SMTP. A separate thread sends; failures are retried and logged. One message per new incident or higher tier. `aegisd notify-test --rules FILE` sends a test.
+- **Tamper-evident audit log.** `audit.log` in the state folder, each line checksummed (HMAC-SHA256) with the one before it. `aegisd audit verify [--expect-last CHECKSUM]` and `audit show`. A broken log is kept aside and a new chain starts.
+- **One-click restore.** `GET /api/incidents/{id}/vault` and `POST /api/incidents/{id}/restore` copy the guard's saved files to `restored/<id>` in the state folder; the dashboard shows a button.
+
 ## 2026-12-15 WCAST: warning signs (unreleased)
 
 - **Decoy files** (`--decoys`, `aegisd decoys list|remove`). Believable bait files are planted in the watched folders; a program that changes one is suspended at once, even while the baseline is still being learned. Real files are never overwritten.

@@ -1,9 +1,11 @@
 //! The Aegis daemon: engine, persisted state and local API.
 
 pub mod api;
+pub mod audit;
 pub mod decoys;
 pub mod engine;
 pub mod exempt;
+pub mod notify;
 pub mod run;
 pub mod state;
 

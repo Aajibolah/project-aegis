@@ -46,6 +46,21 @@ struct Server {
 }
 
 #[derive(Subcommand)]
+enum AuditAction {
+    /// Check the whole chain. Exit code 1 if anything was changed.
+    Verify {
+        /// The checksum a previous `verify` printed. Catches entries cut off the end.
+        #[arg(long)]
+        expect_last: Option<String>,
+    },
+    /// Print the last entries.
+    Show {
+        #[arg(long, default_value_t = 20)]
+        last: usize,
+    },
+}
+
+#[derive(Subcommand)]
 enum DecoyAction {
     /// List the bait files and whether each is still in place.
     List,
@@ -132,6 +147,16 @@ enum Command {
         decoys: bool,
         #[arg(long, default_value = DEFAULT_LISTEN)]
         listen: SocketAddr,
+    },
+    /// The tamper-evident log of incidents and operator actions.
+    Audit {
+        #[command(subcommand)]
+        action: AuditAction,
+    },
+    /// Send one test alert to everything set up under `notify` in the rules.
+    NotifyTest {
+        #[arg(long)]
+        rules: PathBuf,
     },
     /// The bait files planted by --decoys.
     Decoys {
@@ -267,6 +292,56 @@ fn read_token(path: &Path) -> Result<UnlockToken> {
     let text =
         fs::read_to_string(path).with_context(|| format!("cannot read {}", path.display()))?;
     serde_json::from_str(&text).context("not an Aegis unlock token")
+}
+
+fn audit(state: &StateDir, action: AuditAction) -> Result<()> {
+    use aegis_daemon::audit;
+    match action {
+        AuditAction::Verify { expect_last } => {
+            match audit::verify_file(state, expect_last.as_deref())? {
+                Ok(v) => {
+                    println!("The audit log is intact: {} entries.", v.entries);
+                    println!("Last checksum (keep a copy elsewhere): {}", v.last);
+                }
+                Err(why) => {
+                    eprintln!("The audit log FAILED its check: {why}");
+                    std::process::exit(1);
+                }
+            }
+        }
+        AuditAction::Show { last } => {
+            let text = fs::read_to_string(state.file(audit::FILE)).context("no audit log yet")?;
+            let lines: Vec<&str> = text.lines().collect();
+            for line in &lines[lines.len().saturating_sub(last)..] {
+                if let Ok(e) = serde_json::from_str::<audit::Entry>(line) {
+                    println!("{:>5}  {}  {:<14} {}", e.seq, e.at, e.kind, e.detail);
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+fn notify_test(rules: &Path) -> Result<()> {
+    let rules = load_rules(Some(rules))?;
+    rules.validate()?;
+    let notice = aegis_daemon::notify::Notice {
+        at: std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| d.as_secs()),
+        machine: "test".into(),
+        kind: "incident",
+        incident: "test".into(),
+        tier: 1,
+        score: 0.5,
+        binary: "/usr/bin/aegis-test".into(),
+        summary: "This is a test alert from `aegisd notify-test`.".into(),
+    };
+    for failure in aegis_daemon::notify::send_now(&rules.notify, &notice) {
+        eprintln!("FAILED: {failure}");
+    }
+    println!("Sent. Check each destination.");
+    Ok(())
 }
 
 fn decoys(state: &StateDir, action: DecoyAction) -> Result<()> {
@@ -478,6 +553,8 @@ async fn main() -> Result<()> {
         }
         Command::Vault { action } => vault(&state, action)?,
         Command::Decoys { action } => decoys(&state, action)?,
+        Command::Audit { action } => audit(&state, action)?,
+        Command::NotifyTest { rules } => notify_test(&rules)?,
         Command::Status(server) => {
             println!(
                 "{}",

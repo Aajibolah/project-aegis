@@ -26,6 +26,8 @@ pub(crate) struct ProcessInfo {
     pub ppid: u32,
     pub binary: PathBuf,
     pub identity: ProcessIdentity,
+    /// The program that started it, when it can be read.
+    pub parent_binary: Option<PathBuf>,
 }
 
 /// User, login session, cgroup and container of a process. Missing files
@@ -62,6 +64,7 @@ pub(crate) fn process_info(pid: u32) -> Option<ProcessInfo> {
         ppid: s.ppid,
         binary,
         identity: identity(pid),
+        parent_binary: fs::read_link(format!("/proc/{}/exe", s.ppid)).ok(),
     })
 }
 

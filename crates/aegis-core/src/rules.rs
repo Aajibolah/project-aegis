@@ -65,6 +65,25 @@ pub struct Rules {
     /// Meant for build output and scratch space. Activity in them is not
     /// watched at all, so keep them narrow; the daemon refuses very broad ones.
     pub exempt_folders: Vec<PathBuf>,
+    /// Plant decoy files in the watched folders. Nothing legitimate touches
+    /// them, so any program that does is suspended at once.
+    pub decoys: bool,
+    /// Extra folders to plant decoys in, besides the watched ones.
+    pub decoy_folders: Vec<PathBuf>,
+    /// Folders that hold backups or snapshots. Deleting or rewriting files
+    /// there is a warning sign. Include them in `--watch` to be seen.
+    pub backup_paths: Vec<PathBuf>,
+    /// A document reader or browser starting a shell is a warning sign.
+    pub lineage: bool,
+    /// Programs (file names) that should not start shells or downloaders.
+    pub lineage_parents: Vec<String>,
+    /// Shells, interpreters and downloaders those programs should not start.
+    pub lineage_children: Vec<String>,
+    /// Watch the places where programs make themselves permanent (cron, systemd
+    /// units, authorized_keys, shell start-up files) in addition to `--watch`.
+    pub persistence_watch: bool,
+    /// Programs (full paths) that may change those places without a warning.
+    pub persistence_trusted: Vec<PathBuf>,
     /// Inline guard: largest file that is copied to the vault, in MiB.
     pub vault_max_file_mb: u64,
     /// Inline guard: size of the whole vault, in MiB.
@@ -81,6 +100,10 @@ fn unix_text(path: &Path) -> String {
 
 /// True when `path` is `folder` or inside it, matching whole names only, so
 /// `/srv/build` does not cover `/srv/build-secrets`.
+pub fn path_inside(folder: &Path, path: &Path) -> bool {
+    inside(&unix_text(folder), &unix_text(path))
+}
+
 fn inside(folder: &str, path: &str) -> bool {
     let folder = folder.trim_end_matches('/');
     path == folder
@@ -102,6 +125,107 @@ const DEFAULT_EXEMPT: &[&str] = &[
     "/usr/local/bin/aegisd",
 ];
 
+const DEFAULT_BACKUP_PATHS: &[&str] = &[
+    "/var/backups",
+    "/.snapshots",
+    "/home/.snapshots",
+    "/var/lib/snapper",
+    "/var/lib/docker/volumes/backup",
+    "/mnt/backup",
+    "/mnt/backups",
+    "/srv/backup",
+    "/srv/backups",
+];
+
+const DEFAULT_LINEAGE_PARENTS: &[&str] = &[
+    "firefox",
+    "firefox-bin",
+    "chrome",
+    "google-chrome",
+    "chromium",
+    "chromium-browser",
+    "brave",
+    "msedge",
+    "soffice",
+    "soffice.bin",
+    "libreoffice",
+    "evince",
+    "okular",
+    "atril",
+    "zathura",
+    "thunderbird",
+    "evolution",
+    "acroread",
+    "winword",
+    "excel",
+    "powerpnt",
+    "outlook",
+    "acrord32",
+];
+
+const DEFAULT_LINEAGE_CHILDREN: &[&str] = &[
+    "sh",
+    "bash",
+    "dash",
+    "zsh",
+    "fish",
+    "ksh",
+    "csh",
+    "tcsh",
+    "python",
+    "perl",
+    "ruby",
+    "node",
+    "nc",
+    "ncat",
+    "netcat",
+    "socat",
+    "curl",
+    "wget",
+    "powershell",
+    "pwsh",
+    "cmd",
+    "cscript",
+    "wscript",
+    "mshta",
+    "rundll32",
+    "regsvr32",
+    "certutil",
+    "bitsadmin",
+];
+
+/// Package managers and system tools that legitimately change start-up places.
+const DEFAULT_PERSISTENCE_TRUSTED: &[&str] = &[
+    "/usr/bin/dpkg",
+    "/usr/bin/apt",
+    "/usr/bin/apt-get",
+    "/usr/bin/rpm",
+    "/usr/bin/dnf",
+    "/usr/bin/yum",
+    "/usr/bin/zypper",
+    "/usr/bin/pacman",
+    "/usr/bin/systemctl",
+    "/bin/systemctl",
+    "/usr/bin/crontab",
+    "/usr/sbin/useradd",
+    "/usr/sbin/usermod",
+    "/usr/sbin/userdel",
+    "/usr/sbin/adduser",
+    "/usr/bin/passwd",
+    "/usr/sbin/chpasswd",
+    "/usr/sbin/visudo",
+    "/usr/sbin/vipw",
+    "/usr/bin/snap",
+    "/usr/lib/systemd/systemd",
+    "/lib/systemd/systemd",
+    "/usr/sbin/sshd",
+    "/usr/local/bin/aegisd",
+];
+
+fn strings(list: &[&str]) -> Vec<String> {
+    list.iter().map(|s| (*s).to_string()).collect()
+}
+
 impl Default for Rules {
     fn default() -> Self {
         Self {
@@ -116,6 +240,17 @@ impl Default for Rules {
             dropped_events_alert: 100,
             exempt: DEFAULT_EXEMPT.iter().map(|p| Exempt::path(p)).collect(),
             exempt_folders: Vec::new(),
+            decoys: false,
+            decoy_folders: Vec::new(),
+            backup_paths: DEFAULT_BACKUP_PATHS.iter().map(PathBuf::from).collect(),
+            lineage: true,
+            lineage_parents: strings(DEFAULT_LINEAGE_PARENTS),
+            lineage_children: strings(DEFAULT_LINEAGE_CHILDREN),
+            persistence_watch: true,
+            persistence_trusted: DEFAULT_PERSISTENCE_TRUSTED
+                .iter()
+                .map(PathBuf::from)
+                .collect(),
             vault_max_file_mb: 256,
             vault_budget_mb: 2048,
             vault_keep_days: 7,
@@ -193,6 +328,19 @@ impl Rules {
             return Err(RulesError::Invalid(
                 "vault limits must be positive, and the budget at least one file",
             ));
+        }
+        for folder in self
+            .decoy_folders
+            .iter()
+            .chain(&self.backup_paths)
+            .chain(&self.persistence_trusted)
+        {
+            let text = unix_text(folder);
+            if !text.starts_with('/') || text.split('/').any(|part| part == "..") {
+                return Err(RulesError::Invalid(
+                    "decoy folders, backup paths and trusted programs must be absolute and contain no ..",
+                ));
+            }
         }
         for folder in &self.exempt_folders {
             let text = unix_text(folder);

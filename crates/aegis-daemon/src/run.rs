@@ -24,6 +24,7 @@ use rand::{rngs::StdRng, Rng, SeedableRng};
 
 use crate::{
     api::{router, Shared},
+    decoys::Decoys,
     engine::{Approval, Engine, EngineConfig, Incident, Mode},
     state::{Signed, StateDir},
 };
@@ -95,6 +96,60 @@ pub struct Options {
     pub listen: SocketAddr,
     /// Turn on the inline guard (needs enforce mode on Linux).
     pub guard: bool,
+}
+
+const DECOYS: &str = "decoys.json";
+
+/// Places a program changes to survive a reboot, that exist on this machine.
+/// Watching them is what lets the persistence warning sign work.
+fn persistence_dirs() -> Vec<PathBuf> {
+    let mut out: Vec<PathBuf> = [
+        "/etc/cron.d",
+        "/etc/crontab",
+        "/var/spool/cron",
+        "/etc/systemd/system",
+        "/etc/rc.local",
+        "/etc/ld.so.preload",
+        "/etc/profile.d",
+        "/etc/sudoers.d",
+        "/root/.ssh",
+    ]
+    .iter()
+    .map(PathBuf::from)
+    .collect();
+    if let Ok(homes) = std::fs::read_dir("/home") {
+        out.extend(homes.flatten().map(|h| h.path().join(".ssh")));
+    }
+    out.retain(|p| p.exists());
+    out
+}
+
+/// Plants the decoys (or finds the ones from last time) and tells the engine.
+fn start_decoys(engine: &mut Engine, state: &StateDir, watch: &[PathBuf]) -> String {
+    let extra = engine.rules().decoy_folders.clone();
+    let salt = state.read_text("machine.id").unwrap_or_default();
+    let mut found = Decoys::plant(watch, &extra, &salt).unwrap_or_default();
+    // Ones from an earlier run that were moved or removed come back.
+    if let Ok(Some(old)) = state.load_json::<Vec<(PathBuf, String)>>(DECOYS) {
+        let old = Decoys::restore(old);
+        old.repair();
+        for (p, h) in old.saved() {
+            if !found.is_decoy(&p) && p.exists() {
+                found = Decoys::restore([found.saved(), vec![(p, h)]].concat());
+            }
+        }
+    }
+    found.repair();
+    if let Err(e) = state.save_json(DECOYS, &found.saved()) {
+        tracing::warn!("cannot save the decoy list: {e}");
+    }
+    let n = found.len();
+    engine.set_decoys(found);
+    if n == 0 {
+        "decoys OFF (no watched folder to plant them in)".into()
+    } else {
+        format!("decoys: {n} bait file(s); touching one suspends the program")
+    }
 }
 
 /// Trains the simulator's baseline so a demo is useful immediately.
@@ -331,6 +386,11 @@ pub async fn run(options: Options) -> Result<()> {
             engine.integrity_alert(note);
         }
     }
+    if simulate {
+        engine.set_decoys(Decoys::from_paths(
+            aegis_platform::simulate::SIMULATED_DECOYS,
+        ));
+    }
     if mode == Mode::Enforce {
         // Tracking groups from a previous run that never led to containment.
         match responder.sweep(&engine.contained()) {
@@ -348,14 +408,32 @@ pub async fn run(options: Options) -> Result<()> {
     let (sender, receiver) = sync_channel(QUEUE);
     let dropped = Arc::new(AtomicU64::new(0));
     let stop = Arc::new(AtomicBool::new(false));
+    // Persistence places are watched by the sensors, but decoys and the guard
+    // only belong in the folders the user chose.
+    let mut sensor_watch = watch.clone();
+    if !simulate && engine.rules().persistence_watch {
+        for dir in persistence_dirs() {
+            if !sensor_watch.contains(&dir) {
+                sensor_watch.push(dir);
+            }
+        }
+    }
     let sensors = if simulate {
         simulate_background(sender.clone(), stop.clone());
         vec!["simulator (synthetic events only)".to_string()]
     } else {
         // Sensors ignore events caused by the daemon itself.
-        aegis_platform::start_sensors(&watch, EventSink::new(sender.clone(), dropped.clone()))?
+        aegis_platform::start_sensors(
+            &sensor_watch,
+            EventSink::new(sender.clone(), dropped.clone()),
+        )?
     };
     let mut sensors = sensors;
+    if !simulate && engine.rules().decoys {
+        sensors.push(start_decoys(&mut engine, &state, &watch));
+    } else if simulate {
+        sensors.push("decoys: simulated bait files".into());
+    }
     if guard {
         sensors.push(start_guard(&mut engine, mode, simulate, &watch, &state));
     }

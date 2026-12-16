@@ -217,6 +217,9 @@ pub struct Engine {
     forest: Option<aegis_ml::forest::Forest>,
     /// Things worth telling people about, taken by the engine loop.
     notices: Vec<Notice>,
+    /// Volumes waiting to be snapshotted, and when each was last asked for.
+    snapshots: Vec<(String, String)>,
+    snapshot_asked: HashMap<String, u64>,
     dns: TunnelTracker,
     ssh: BruteTracker,
     dns_odd: VecDeque<u64>,
@@ -293,6 +296,8 @@ impl Engine {
             decoys: None,
             forest: None,
             notices: Vec::new(),
+            snapshots: Vec::new(),
+            snapshot_asked: HashMap::new(),
             dns: TunnelTracker::new(60_000, rules_burst),
             dns_odd: VecDeque::new(),
             ssh: BruteTracker::default(),
@@ -674,6 +679,10 @@ impl Engine {
         push_log(incident, note.clone());
         let (id, bin, shown) = (incident.id.clone(), incident.binary.clone(), incident.score);
         self.dirty = true;
+        // Keep what is on disk as it stands now. Dry run changes nothing.
+        if self.config.mode == Mode::Enforce && tier >= ThreatTier::NetworkBlock {
+            self.request_snapshots(&id, now);
+        }
         // Tell people about a new incident or a higher tier, not every event.
         if before.is_none_or(|b| tier > b) {
             let kind = if before.is_none() {
@@ -709,6 +718,26 @@ impl Engine {
     }
 
     /// Hands over what should be sent to people and written to the audit log.
+    /// Snapshots to take now, as (volume, incident id).
+    pub fn take_snapshot_requests(&mut self) -> Vec<(String, String)> {
+        std::mem::take(&mut self.snapshots)
+    }
+
+    /// Queues a snapshot of each configured volume, at most one every ten
+    /// minutes per volume so a noisy program cannot fill the disk with them.
+    fn request_snapshots(&mut self, incident: &str, now: u64) {
+        for volume in &self.config.rules.snapshot_volumes {
+            let due = self
+                .snapshot_asked
+                .get(volume)
+                .is_none_or(|t| now.saturating_sub(*t) >= 600);
+            if due {
+                self.snapshot_asked.insert(volume.clone(), now);
+                self.snapshots.push((volume.clone(), incident.to_string()));
+            }
+        }
+    }
+
     pub fn take_notices(&mut self) -> Vec<Notice> {
         std::mem::take(&mut self.notices)
     }
@@ -1498,6 +1527,19 @@ pub(crate) mod tests {
             .expect("no record");
         assert_eq!(hit.tier, ThreatTier::Alert, "{hit:?}");
         assert!(hit.signals.contains(&"command_adds_account"));
+    }
+
+    #[test]
+    fn containment_asks_for_snapshots_only_when_enforcing() {
+        for (mode, expected) in [(Mode::Enforce, 1), (Mode::DryRun, 0)] {
+            let keys = OperatorKeys::generate();
+            let (mut engine, now) = trained(mode, Arc::default(), &keys, 2);
+            engine.config.rules.snapshot_volumes = vec!["zfs:tank/home".into()];
+            play(&mut engine, Scenario::Ransomware, now + 1000);
+            // A second attack soon after does not take another.
+            play(&mut engine, Scenario::Ransomware, now + 60_000);
+            assert_eq!(engine.take_snapshot_requests().len(), expected, "{mode:?}");
+        }
     }
 
     #[test]

@@ -1,5 +1,9 @@
 # Changelog
 
+## 2026-12-16 WCAST: snapshots at containment (unreleased)
+
+- **Volume snapshots.** With `snapshot_volumes` set (`btrfs:/path` or `zfs:pool/dataset`), enforce mode takes a read-only snapshot when it blocks or suspends a program, at most once per volume every ten minutes, and records it in the audit log. Aegis never deletes snapshots. Off by default. The btrfs path is tested on a real kernel in CI; ZFS is not.
+
 ## 2026-12-16 WCAST: SSH password guessing, docs menu, roadmap rewrite (unreleased)
 
 - **SSH password guessing.** On Linux the daemon follows sshd's log and opens an incident after `ssh_fail_burst` (default 10) failed logins from one address in a minute, and raises it if that address then gets in. Alert only. The simulator has an **SSH password guessing** button.

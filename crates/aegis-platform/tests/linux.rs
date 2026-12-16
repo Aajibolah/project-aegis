@@ -474,3 +474,46 @@ fn sshd_log_lines_reach_the_daemon() {
         }
     }
 }
+
+/// A throwaway btrfs filesystem on a file, so no real disk is touched.
+#[test]
+#[ignore = "needs root"]
+fn a_btrfs_snapshot_keeps_the_old_contents() {
+    use aegis_core::snapshot::Volume;
+    let dir = tempfile::tempdir().unwrap();
+    let image = dir.path().join("disk.img");
+    let mount = dir.path().join("mnt");
+    std::fs::create_dir(&mount).unwrap();
+    std::fs::File::create(&image)
+        .unwrap()
+        .set_len(200 * 1024 * 1024)
+        .unwrap();
+    let run = |program: &str, args: &[&std::ffi::OsStr]| {
+        let ok = Command::new(program).args(args).status().expect(program);
+        assert!(ok.success(), "{program} {args:?}");
+    };
+    run("mkfs.btrfs", &["-q".as_ref(), image.as_ref()]);
+    run(
+        "mount",
+        &[
+            "-o".as_ref(),
+            "loop".as_ref(),
+            image.as_ref(),
+            mount.as_ref(),
+        ],
+    );
+    let file = mount.join("report.txt");
+    std::fs::write(&file, b"before").unwrap();
+    let volume = Volume::Btrfs(mount.to_str().unwrap().to_string());
+    let made = aegis_platform::snapshot::take(&volume, "aegis-test");
+    std::fs::write(&file, b"encrypted").unwrap();
+    let kept = made
+        .as_ref()
+        .map(|p| std::fs::read(format!("{p}/report.txt")));
+    let read_only = made
+        .as_ref()
+        .map(|p| std::fs::write(format!("{p}/new"), b"x").is_err());
+    run("umount", &[mount.as_ref()]);
+    assert_eq!(kept.unwrap().unwrap(), b"before");
+    assert!(read_only.unwrap(), "the snapshot could be written to");
+}

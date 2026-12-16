@@ -19,6 +19,7 @@ Implemented and awaiting release:
 - Command-line monitoring for snapshot deletion, account creation and service enablement (Linux)
 - SSH password-guessing detection from authentication logs (Linux)
 - Fleet web console
+- Read-only btrfs and ZFS snapshots at containment (opt-in)
 - Opt-in telemetry: disabled by default and limited to aggregate counts
 
 Required before release:
@@ -29,7 +30,7 @@ Required before release:
 
 - Testing against real-world attack samples in an isolated environment, with published detection and false-positive rates
 - eBPF sensors
-- Copy-on-write, btrfs, ZFS and LVM snapshots before containment
+- Copy-on-write snapshots before damage, and LVM snapshots
 - TPM-sealed operator and recovery keys
 - TLS client fingerprinting (JA3/JA4)
 - Native OIDC sign-in for the fleet server

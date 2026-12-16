@@ -54,7 +54,7 @@ const milestones: Milestone[] = [
     tag: "0.5.0",
     date: "In development",
     title: "Host visibility and operations",
-    points: ["Command-line and SSH authentication monitoring", "Fleet web console", "Opt-in, aggregate-only telemetry", "Multi-week validation on production hosts"],
+    points: ["Command-line and SSH authentication monitoring", "Fleet web console", "Volume snapshots at containment", "Opt-in, aggregate-only telemetry", "Multi-week validation on production hosts"],
   },
   {
     stage: "upcoming",

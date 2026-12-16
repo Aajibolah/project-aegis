@@ -12,6 +12,7 @@ pub mod dirents;
 pub mod guard;
 pub mod procfs;
 pub mod simulate;
+pub mod snapshot;
 pub mod vault;
 
 #[cfg(target_os = "linux")]

@@ -19,6 +19,7 @@ Implemented and awaiting release:
 - Command-line monitoring for snapshot deletion, account creation and service enablement (Linux).
 - SSH password-guessing detection from authentication logs (Linux).
 - Fleet web console.
+- Read-only btrfs and ZFS snapshots at containment (opt-in).
 - Opt-in telemetry: disabled by default, aggregate counts only; `aegisd telemetry show` prints the message.
 
 Required before release: validation in dry-run mode on production hosts, with false-positive tuning.
@@ -27,7 +28,7 @@ Required before release: validation in dry-run mode on production hosts, with fa
 
 - Tests against realistic attacks in an isolated virtual machine, with recorded detection and false-alarm rates.
 - eBPF sensors, see [EBPF.md](EBPF.md).
-- True copy-on-write snapshots; btrfs, ZFS and LVM snapshots before containment.
+- True copy-on-write snapshots before damage, and LVM snapshots.
 - TPM sealing tried on real hardware, including the recovery key.
 - TLS connection fingerprints (JA3/JA4).
 - Built-in OIDC sign-in for the fleet server (a proxy does it today).

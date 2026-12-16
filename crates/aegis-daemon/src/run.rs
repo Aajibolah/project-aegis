@@ -434,6 +434,25 @@ fn engine_loop(
                 shared.engine().ssh_line(&line, crate::unix_ms());
             }
         }
+        let wanted = shared.engine().take_snapshot_requests();
+        for (spec, incident) in wanted {
+            let Some(volume) = aegis_core::snapshot::Volume::parse(&spec) else {
+                continue;
+            };
+            let tag = format!("aegis-{}", crate::unix_ms());
+            if let Some(log) = audit.as_mut() {
+                if let Err(e) = log.append("snapshot", &format!("{spec} as {tag} for {incident}")) {
+                    tracing::error!("cannot write the audit log: {e:#}");
+                }
+            }
+            // Off the engine's thread: a busy pool can take a while.
+            thread::spawn(
+                move || match aegis_platform::snapshot::take(&volume, &tag) {
+                    Ok(made) => tracing::warn!("snapshot taken for {incident}: {made}"),
+                    Err(e) => tracing::error!("snapshot of {spec} failed: {e}"),
+                },
+            );
+        }
         let notices = shared.engine().take_notices();
         for notice in notices {
             if let Some(log) = audit.as_mut() {

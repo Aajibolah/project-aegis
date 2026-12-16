@@ -36,7 +36,7 @@ On Linux, Aegis hears when a program starts and looks at its command line. Only 
 - **Adding an account:** `useradd`, `adduser`, `newusers`, `usermod -aG sudo` (or `wheel`, `admin`, `root`), `usermod -u 0`.
 - **Turning on a service:** `systemctl enable` or `link`, `update-rc.d`, `chkconfig ... on`.
 
-Only the program and its first few arguments are kept, and whatever follows a password-like option is replaced with `***`. An administrator doing real work matches too, so approve the program or switch it off with `command_watch = false`. With root, the kernel reports every start, even a command that lasts a few milliseconds. Without root Aegis scans every 100 ms and can miss very short commands. Only Linux reports these; the dashboard has a **Risky command run** button to see one.
+Only the program and its first few arguments are kept, and whatever follows a password-like option is replaced with `***`. An administrator doing real work matches too, so approve the program or switch it off with `command_watch = false`. With root, the kernel tells Aegis about every program start, and Aegis reads the arguments at once. A command that finishes within a few milliseconds can still be gone before they are read. Without root Aegis scans every 100 ms and misses more of them. Only Linux reports these; the dashboard has a **Risky command run** button to see one.
 
 ## SSH password guessing
 

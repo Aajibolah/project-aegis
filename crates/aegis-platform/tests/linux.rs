@@ -402,3 +402,75 @@ fn the_inline_guard_copies_then_refuses() {
     table.clear(target);
     assert_eq!(attempt(&mut input, &mut output), "wrote");
 }
+
+/// A program run under another name, so no real account or volume is touched.
+fn disguised(program: &str, name: &str, args: &[&str]) -> Guard {
+    use std::os::unix::process::CommandExt;
+    Guard(
+        Command::new(program)
+            .arg0(name)
+            .args(args)
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .expect(program),
+    )
+}
+
+#[test]
+#[ignore = "needs root"]
+fn risky_command_lines_are_reported_by_the_kernel() {
+    let (tx, rx) = mpsc::sync_channel(4096);
+    let started = start_sensors(&[], EventSink::new(tx, Arc::default())).unwrap();
+    assert!(
+        started.iter().any(|s| s.contains("kernel exec events")),
+        "the process connector did not start: {started:?}"
+    );
+    // `sleep 3` calling itself `useradd`: the name and arguments are what count.
+    let child = disguised("sleep", "useradd", &["3"]);
+    let event = wait_for(&rx, |e| e.process.pid == child.0.id());
+    assert_eq!(
+        event.kind,
+        EventKind::Exec {
+            cmdline: "useradd 3".into()
+        }
+    );
+}
+
+#[test]
+#[ignore = "needs root"]
+fn sshd_log_lines_reach_the_daemon() {
+    let (tx, rx) = mpsc::sync_channel(64);
+    let note = aegis_platform::start_ssh(tx).unwrap();
+    std::thread::sleep(Duration::from_secs(1));
+    let message = "Failed password for root from 203.0.113.7 port 22 ssh2";
+    let file = ["/var/log/auth.log", "/var/log/secure"]
+        .into_iter()
+        .find(|p| std::path::Path::new(p).exists());
+    match file {
+        Some(path) => {
+            let mut log = std::fs::OpenOptions::new().append(true).open(path).unwrap();
+            writeln!(log, "Jan  1 00:00:00 ci sshd[123]: {message}").unwrap();
+        }
+        None => {
+            let sent = Command::new("logger")
+                .args(["--id=123", "-t", "sshd", message])
+                .status()
+                .unwrap();
+            assert!(sent.success());
+        }
+    }
+    let deadline = Instant::now() + Duration::from_secs(10);
+    loop {
+        let left = deadline
+            .checked_duration_since(Instant::now())
+            .unwrap_or_else(|| panic!("no line within 10s from {note}"));
+        let line = rx.recv_timeout(left).expect("no line within 10s");
+        if let Some(event) = aegis_core::ssh::parse_auth_line(&line) {
+            if event.from.to_string() == "203.0.113.7" {
+                assert!(!event.success);
+                break;
+            }
+        }
+    }
+}

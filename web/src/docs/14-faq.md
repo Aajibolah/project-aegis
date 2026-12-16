@@ -53,7 +53,7 @@ Check the `SHA256SUMS`, and the signed build statement with `gh attestation veri
 ## Data and privacy
 
 **Do you host anything? Does it phone home?**
-No. Aegis sends nothing anywhere unless you set up alerts or a fleet server yourself. There is no Aegis cloud, account or telemetry endpoint. Opt-in telemetry is built for the next release (0.5.0): off by default, counters only. Turn it on with `[telemetry] enabled = true` and an `endpoint` you run; `aegisd telemetry show` prints exactly what it would send.
+No. Aegis sends nothing anywhere unless you set up alerts or a fleet server yourself. There is no Aegis cloud, account or telemetry endpoint. Opt-in telemetry is available from 0.5.0: off by default, counters only. Turn it on with `[telemetry] enabled = true` and an `endpoint` you run; `aegisd telemetry show` prints exactly what it would send.
 
 ## Many machines and alerts
 

@@ -1,28 +1,19 @@
 # Roadmap
 
-Released versions, work in development and planned capabilities. Dates and details for each release are in the [changelog](#/docs/changelog). The maintained source for this page is [docs/ROADMAP.md](https://github.com/Aajibolah/project-aegis/blob/main/docs/ROADMAP.md).
+Released versions and planned capabilities. Dates and details for each release are in the [changelog](#/docs/changelog). The maintained source for this page is [docs/ROADMAP.md](https://github.com/Aajibolah/project-aegis/blob/main/docs/ROADMAP.md).
 
 ## Released
 
 | Version | Scope |
 |---|---|
+| 0.5.0 | Command-line and SSH authentication monitoring (Linux). Fleet web console. Btrfs and ZFS snapshots at containment. Opt-in telemetry |
 | 0.4.0 | Decoy, lineage, backup and persistence signals. Egress policies and DNS analysis. Alerting and tamper-evident audit log. Hardware-backed signing. Fleet server with operator-signed policy. Evaluation harness. Windows detection agent. Build attestations and SBOM |
 | 0.3.0 | Inline guard with a recovery vault. Signed persistent state. Documentation site |
 | 0.2.1 | Hash-pinned program approval and folder exceptions |
 | 0.2.0 | Full-path exemptions, HTTPS beacon detection, signal-resistant process freezing, off-host operator keys |
 | 0.1.0 | Linux file and network sensors, behavioural scoring, optional containment, signed release, dashboard |
 
-## In development: 0.5.0
-
-Implemented and awaiting release:
-
-- Command-line monitoring for snapshot deletion, account creation and service enablement (Linux)
-- SSH password-guessing detection from authentication logs (Linux)
-- Fleet web console
-- Read-only btrfs and ZFS snapshots at containment (opt-in)
-- Opt-in telemetry: disabled by default and limited to aggregate counts
-
-Required before release:
+## Next
 
 - Validation in dry-run mode on production hosts, with false-positive tuning
 

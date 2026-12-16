@@ -11,18 +11,11 @@ What Aegis does today, what is being worked on, and what is waiting on something
 | 0.2.1 | **Approve program** button (pinned by hash) and folder exceptions |
 | 0.3.0 | Inline guard and vault of safe copies, signed saved state with a TPM-ready key, documentation site |
 | 0.4.0 | Decoy files, lineage, backup and persistence signs, egress lists and DNS watch, alerts, tamper-evident audit log, hardware keys, second-opinion forest, `aegis-bench`, fleet server with signed policy, detection-only Windows agent, signed build attestations and parts list |
+| 0.5.0 | Risky command and SSH password-guessing signs, fleet web page, btrfs and ZFS snapshots at containment, opt-in telemetry |
 
-## In development (0.5.0)
+## Next
 
-Implemented and awaiting release:
-
-- Command-line monitoring for snapshot deletion, account creation and service enablement (Linux).
-- SSH password-guessing detection from authentication logs (Linux).
-- Fleet web console.
-- Read-only btrfs and ZFS snapshots at containment (opt-in).
-- Opt-in telemetry: disabled by default, aggregate counts only; `aegisd telemetry show` prints the message.
-
-Required before release: validation in dry-run mode on production hosts, with false-positive tuning.
+Validation in dry-run mode on production hosts, with false-positive tuning.
 
 ## Planned
 

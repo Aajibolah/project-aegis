@@ -1,5 +1,9 @@
 # Changelog
 
+## 2026-12-16 WCAST: version 0.5.0
+
+- Version 0.5.0: risky command and SSH password-guessing signs, fleet web page, volume snapshots at containment, opt-in telemetry, and documentation updates. Everything under "unreleased" below up to the 0.4.0 entry is part of it. No macOS download.
+
 ## 2026-12-16 WCAST: snapshots at containment (unreleased)
 
 - **Volume snapshots.** With `snapshot_volumes` set (`btrfs:/path` or `zfs:pool/dataset`), enforce mode takes a read-only snapshot when it blocks or suspends a program, at most once per volume every ten minutes, and records it in the audit log. Aegis never deletes snapshots. Off by default. The btrfs path is tested on a real kernel in CI; ZFS is not.

@@ -2,6 +2,15 @@
 
 What changed in each release, in plain words. The full technical list is in [CHANGELOG.md](https://github.com/Aajibolah/project-aegis/blob/main/CHANGELOG.md) in the repository, and each release has its own notes on the [releases page](https://github.com/Aajibolah/project-aegis/releases).
 
+## 0.5.0 (December 2026)
+
+- Linux: alerts for commands that delete snapshots, add accounts or enable services.
+- Linux: SSH password-guessing detection.
+- A web page for the fleet server.
+- Optional btrfs or ZFS snapshots when a program is contained.
+- Opt-in telemetry, off by default.
+- Documentation: a menu on small screens and new dashboard screenshots.
+
 ## 0.4.0 (December 2026)
 
 **Detection**

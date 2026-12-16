@@ -183,14 +183,13 @@ pub fn start(watch: &[PathBuf], sink: EventSink) -> Result<Vec<String>, Platform
     ])
 }
 
-#[cfg(test)]
+// Windows only: on the macOS CI runner this test saw no write event, and
+// nobody has debugged it on a Mac yet, so macOS is not claimed to work.
+#[cfg(all(test, windows))]
 mod tests {
     use super::*;
     use std::sync::{atomic::AtomicU64, mpsc::sync_channel, Arc};
 
-    // Windows only: on the macOS CI runner this test saw no write event, and
-    // nobody has debugged it on a Mac yet, so macOS is not claimed to work.
-    #[cfg(windows)]
     #[test]
     fn real_file_changes_become_events_with_entropy() {
         let dir = tempfile::tempdir().unwrap();

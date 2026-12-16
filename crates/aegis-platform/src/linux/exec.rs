@@ -1,7 +1,7 @@
 //! Reports programs started with a risky command line (see
 //! `aegis_core::signals::command_sign`). The kernel's process connector says
-//! when a program runs `exec`, so even a command that lasts a few milliseconds
-//! is seen. It needs root. Without it this falls back to scanning `/proc`
+//! when a program runs `exec`, and its arguments are read at once, though a
+//! command that ends within milliseconds can be gone first. It needs root. Without it this falls back to scanning `/proc`
 //! every 100 ms, which can miss very short commands.
 
 use std::{collections::HashSet, fs, io, mem, thread, time::Duration};

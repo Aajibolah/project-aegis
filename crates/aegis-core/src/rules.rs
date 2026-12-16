@@ -327,6 +327,9 @@ pub struct Rules {
     /// Raise an alert when a program starts with a command line that removes
     /// snapshots, adds an account or enables a service (Linux).
     pub command_watch: bool,
+    /// Volumes to snapshot when a program is contained, as
+    /// `btrfs:/path` or `zfs:pool/dataset`. Empty turns this off.
+    pub snapshot_volumes: Vec<String>,
 }
 
 /// Unix-style text of a path, so rules written for the protected machine
@@ -498,6 +501,7 @@ impl Default for Rules {
             ssh_fail_burst: 10,
             second_opinion: true,
             command_watch: true,
+            snapshot_volumes: Vec::new(),
         }
     }
 }
@@ -533,6 +537,15 @@ impl Rules {
         }
         self.notify.validate()?;
         self.telemetry.validate()?;
+        if self
+            .snapshot_volumes
+            .iter()
+            .any(|v| crate::snapshot::Volume::parse(v).is_none())
+        {
+            return Err(RulesError::Invalid(
+                "snapshot_volumes entries must look like btrfs:/path or zfs:pool/dataset",
+            ));
+        }
         for e in &self.egress {
             if !unix_text(&e.program).starts_with('/')
                 || e.allow.iter().any(|a| parse_allowed(a).is_none())

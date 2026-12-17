@@ -57,11 +57,18 @@ const milestones: Milestone[] = [
     points: ["Command-line and SSH authentication monitoring", "Fleet web console", "Volume snapshots at containment", "Opt-in, aggregate-only telemetry"],
   },
   {
-    stage: "current",
+    stage: "passed",
     tag: "0.6.0",
     date: "Dec 17, 2026",
     title: "Network identification and recovery points",
     points: ["TLS client fingerprints (JA4)", "LVM snapshots at containment"],
+  },
+  {
+    stage: "current",
+    tag: "0.7.0",
+    date: "Dec 17, 2026",
+    title: "Sign-in and learned network habits",
+    points: ["Fleet sign-in with OpenID Connect", "Per-program TLS fingerprint allow list"],
   },
   {
     stage: "upcoming",

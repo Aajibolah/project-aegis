@@ -17,6 +17,17 @@ const tiers = [
   { range: "0.90 – 1.00", name: "Suspend", color: "bg-tier3", body: "The process tree is frozen with the cgroup freezer until you release it with a signed token. A SIGCONT cannot undo it. With the guard on, its file opens are refused too." },
 ]
 
+const about = [
+  ["Sensors", "Watch files, programs, connections, DNS, SSH logins and commands as the system does them."],
+  ["Baseline", "Learns what normal looks like on this machine, so unusual things stand out."],
+  ["Scoring", "Turns many small signs into one score. One odd event is ignored; a streak is not."],
+  ["Containment", "Answers in steps: alert, block new connections, freeze the program. You can release it."],
+  ["Evidence", "A tamper-evident audit log, plus snapshots and a vault of file copies if you turn them on."],
+  ["Keys", "You make them on your own computer, and only you can release a frozen program."],
+  ["Why it exists", "Ransomware works in minutes, and many tools send your activity to someone else's cloud to judge it. Aegis watches, decides and acts on your own machine, in code you can read, and starts in watch-only mode."],
+  ["What it is not", "Not antivirus and not a replacement for backups. It watches behaviour, and so far it has only met imitation attacks."],
+]
+
 const guardrails = [
   ["Three strikes", "One odd event never triggers containment. It takes a streak from the same process."],
   ["Poisoning gate", "Only low-scoring events update the baseline, which makes it harder for an attack to teach itself as normal."],
@@ -30,7 +41,7 @@ const guardrails = [
 
 
 const faq = [
-  ["Can I run it today?", "As an early preview, version 0.6.0. Try simulate mode anywhere, or run it in dry run on Linux. It has not been proven against real malware, so do not rely on it for protection."],
+  ["Can I run it today?", "As an early preview, version 0.7.0. Try simulate mode anywhere, or run it in dry run on Linux. It has not been proven against real malware, so do not rely on it for protection."],
   ["Do you host anything?", "No. The daemon runs and decides on your own machine. There is no Aegis cloud, account or telemetry endpoint. It only sends something out if you set up alerts or a fleet server yourself. Opt-in telemetry is available from 0.5.0: off by default, counters only, and `aegisd telemetry show` prints exactly what it would send."],
   ["Who holds the keys?", "You do. Make them on your own computer with aegisd keygen and copy only the two public files to the protected machine."],
   ["Upgrading from 0.1.0?", "Read the migration notes first. New keys are made off the machine, exemptions now use full paths, and the learned baseline starts again. Upgrading from 0.2.x or later needs nothing."],
@@ -94,6 +105,18 @@ export default function App() {
             <Button asChild size="lg" variant="ghost"><a href="#/docs"><BookOpen /> Read the docs</a></Button>
           </Reveal>
         </div>
+
+        <Section id="about" title="What Aegis means" lead="In Greek myth the aegis was the shield of Zeus and Athena. It did not attack. It stood between the god and whatever was coming.">
+          <div className="grid grid-cols-[minmax(0,1fr)] gap-x-10 gap-y-8 sm:grid-cols-2">
+            {about.map(([name, body], i) => (
+              <Reveal key={name} delay={(i % 2) * 60}>
+                <h3 className="font-medium">{name}</h3>
+                <p className="mt-1.5 text-sm text-muted-foreground">{body}</p>
+              </Reveal>
+            ))}
+          </div>
+          <p className="mt-10 text-sm"><a className="underline underline-offset-4" href="#/docs/what-is-aegis">Read the full explanation</a></p>
+        </Section>
 
         <Section id="workflow" title="Follow one event through the daemon" lead="Analysis happens off to the side. Once a process earns a policy, its later events skip analysis because the policy is already in force. The optional inline guard can refuse a flagged process's file opens before they happen; blocking everything inside the kernel with eBPF is still ahead.">
           <Workflow />

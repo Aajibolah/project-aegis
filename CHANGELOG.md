@@ -1,5 +1,9 @@
 # Changelog
 
+## 2026-12-17 WCAST: fleet single sign-on (unreleased)
+
+- **OpenID Connect sign-in** for the fleet server: `[oidc]` in `fleet.toml`, authorization code flow with PKCE, state and nonce; the ID token comes straight from the provider's token endpoint over TLS and its claims are checked. Listed `[[user]]`s only; HttpOnly session cookie; changes from a cookie need an `X-Aegis-Fleet` header. Sign-ins and refusals are audited. Tested against a stand-in provider, not a live one.
+
 ## 2026-12-17 WCAST: version 0.6.0
 
 - Version 0.6.0: TLS client fingerprints (JA4) and LVM snapshots. Everything under "unreleased" below up to the 0.5.0 entry is part of it. No macOS download.

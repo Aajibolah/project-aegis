@@ -24,7 +24,6 @@ Validation in dry-run mode on production hosts, with false-positive tuning.
 - eBPF sensors, see [EBPF.md](EBPF.md).
 - True copy-on-write snapshots before damage.
 - TPM sealing tried on real hardware, including the recovery key.
-- Built-in OIDC sign-in for the fleet server (a proxy does it today).
 
 ## Under evaluation
 

@@ -37,7 +37,3 @@ Start with `aegisd daemon --dns` (Linux, root). Aegis reads DNS questions off th
 A finding opens one **machine-level** incident ("Suspicious DNS lookups"), and is sent through your alerts. Names under cloud and CDN domains are ignored because they are long and random on purpose.
 
 **Limits.** A packet has no program attached, so Aegis cannot say which program asked, and it cannot freeze anything for this finding. It cannot see DNS over HTTPS or TLS. Set `dns_burst = 0` to turn it off.
-
-## Not built yet
-
-Fingerprinting the TLS handshake of connections (JA3/JA4) to spot known malware families is still on the roadmap.

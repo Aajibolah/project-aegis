@@ -6,6 +6,7 @@ Released versions and planned capabilities. Dates and details for each release a
 
 | Version | Scope |
 |---|---|
+| 0.6.0 | TLS client fingerprinting (JA4). LVM snapshots at containment |
 | 0.5.0 | Command-line and SSH authentication monitoring (Linux). Fleet web console. Btrfs and ZFS snapshots at containment. Opt-in telemetry |
 | 0.4.0 | Decoy, lineage, backup and persistence signals. Egress policies and DNS analysis. Alerting and tamper-evident audit log. Hardware-backed signing. Fleet server with operator-signed policy. Evaluation harness. Windows detection agent. Build attestations and SBOM |
 | 0.3.0 | Inline guard with a recovery vault. Signed persistent state. Documentation site |
@@ -21,9 +22,8 @@ Released versions and planned capabilities. Dates and details for each release a
 
 - Testing against real-world attack samples in an isolated environment, with published detection and false-positive rates
 - eBPF sensors
-- Copy-on-write snapshots before damage, and LVM snapshots
+- Copy-on-write snapshots before damage
 - TPM-sealed operator and recovery keys
-- TLS client fingerprinting (JA3/JA4)
 - Native OIDC sign-in for the fleet server
 
 ## Under evaluation

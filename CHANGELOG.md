@@ -1,5 +1,9 @@
 # Changelog
 
+## 2026-12-17 WCAST: version 0.7.0
+
+- Version 0.7.0: fleet single sign-on (OIDC) and the per-program TLS allow list. Everything under "unreleased" below up to the 0.6.0 entry is part of it. No macOS download.
+
 ## 2026-12-17 WCAST: TLS allow list (unreleased)
 
 - **Per-program TLS allow list.** `tls_learn = true` remembers which JA4 fingerprints each program uses, in a signed `tls-allowed.json`; afterwards a remembered program using a new one opens an alert. `aegisd tls list | allow | forget | export | import` read and save the list. Programs not in the list are not judged. Certificates are not read: TLS 1.3 encrypts them.

@@ -2,6 +2,11 @@
 
 What changed in each release, in plain words. The full technical list is in [CHANGELOG.md](https://github.com/Aajibolah/project-aegis/blob/main/CHANGELOG.md) in the repository, and each release has its own notes on the [releases page](https://github.com/Aajibolah/project-aegis/releases).
 
+## 0.7.0 (December 2026)
+
+- Fleet server: sign in with OpenID Connect (Google, Microsoft, Okta, Keycloak and others) for people you list.
+- Linux: a per-program allow list of TLS fingerprints that you can read, save, export and import. A known program using a new fingerprint raises an alert.
+
 ## 0.6.0 (December 2026)
 
 - Linux: TLS client fingerprints (JA4), with a log of what is normal and an alert for listed ones.

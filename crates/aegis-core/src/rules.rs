@@ -330,6 +330,11 @@ pub struct Rules {
     /// Volumes to snapshot when a program is contained, as
     /// `btrfs:/path` or `zfs:pool/dataset`. Empty turns this off.
     pub snapshot_volumes: Vec<String>,
+    /// JA4 fingerprints of TLS software that should not be connecting out from
+    /// this machine (Linux, root).
+    pub tls_blocklist: Vec<String>,
+    /// Log every new JA4 seen, with its program, to help build that list.
+    pub tls_log: bool,
 }
 
 /// Unix-style text of a path, so rules written for the protected machine
@@ -502,6 +507,8 @@ impl Default for Rules {
             second_opinion: true,
             command_watch: true,
             snapshot_volumes: Vec::new(),
+            tls_blocklist: Vec::new(),
+            tls_log: false,
         }
     }
 }
@@ -537,6 +544,11 @@ impl Rules {
         }
         self.notify.validate()?;
         self.telemetry.validate()?;
+        if self.tls_blocklist.iter().any(|f| !crate::tls::is_ja4(f)) {
+            return Err(RulesError::Invalid(
+                "tls_blocklist entries must be JA4 fingerprints, such as t13d1516h2_8daaf6152771_e5627efa2ab1",
+            ));
+        }
         if self
             .snapshot_volumes
             .iter()

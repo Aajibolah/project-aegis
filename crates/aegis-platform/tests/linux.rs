@@ -517,3 +517,27 @@ fn a_btrfs_snapshot_keeps_the_old_contents() {
     assert_eq!(kept.unwrap().unwrap(), b"before");
     assert!(read_only.unwrap(), "the snapshot could be written to");
 }
+
+#[test]
+#[ignore = "needs root"]
+fn outgoing_tls_hellos_are_fingerprinted() {
+    let (tx, rx) = mpsc::sync_channel(64);
+    aegis_platform::start_tls(tx).unwrap();
+    // The server only has to accept and hold the connection open.
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let client = python(
+        "import socket,ssl,sys\nc=ssl.create_default_context()\nc.check_hostname=False\nc.verify_mode=ssl.CERT_NONE\ns=socket.create_connection(('127.0.0.1',int(sys.argv[1])))\nc.wrap_socket(s,server_hostname='example.test')",
+        &[&port.to_string()],
+    );
+    let held = listener.accept().unwrap();
+    let hello = rx
+        .recv_timeout(Duration::from_secs(10))
+        .expect("no ClientHello within 10s");
+    assert!(aegis_core::tls::is_ja4(&hello.ja4), "{}", hello.ja4);
+    assert!(hello.ja4.starts_with("t13d"), "{}", hello.ja4);
+    assert_eq!(hello.destination.port(), port);
+    let program = hello.program.expect("the program was not found");
+    assert!(program.to_string_lossy().contains("python"), "{program:?}");
+    drop((held, client));
+}

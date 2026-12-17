@@ -36,7 +36,7 @@ export interface Identity {
 
 export interface Incident {
   id: string
-  kind: "process" | "sensor_blind" | "integrity" | "dns" | "ssh"
+  kind: "process" | "sensor_blind" | "integrity" | "dns" | "ssh" | "tls"
   process: { pid: number; start_time: number }
   binary: string
   identity: Identity

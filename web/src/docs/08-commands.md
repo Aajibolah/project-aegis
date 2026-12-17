@@ -24,6 +24,7 @@ The program is called `aegisd`. Add `--help` to any command for its options. Com
 | `aegisd status` | The daemon's status as JSON, including the machine id. |
 | `aegisd check` | Prints `ok` and exits 0 when healthy; exits 2 and says why when the engine is stuck or sensors are dropping events. Good for monitoring. |
 | `aegisd incidents` | Lists incidents. |
+| `aegisd explain [ID] [--no-model] [--model NAME] [--model-url URL] [--style ollama\|openai]` | Explains an incident in plain words, using a model on this machine if one is running. See [Explain an incident](#/docs/alerts-and-audit). |
 | `aegisd dashboard` | Prints the dashboard link with its token. |
 | `aegisd replay FILE [--rules F] [--seed N]` | Scores recorded events (one JSON event per line) offline. |
 

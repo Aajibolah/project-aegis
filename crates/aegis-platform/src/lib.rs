@@ -127,6 +127,28 @@ pub fn start_ssh(sender: SyncSender<String>) -> Result<String, PlatformError> {
     }
 }
 
+/// One outgoing TLS connection, as recognised from its first message.
+#[derive(Debug, Clone)]
+pub struct TlsHello {
+    pub ja4: String,
+    pub destination: std::net::SocketAddr,
+    /// Missing when the connection had closed before it could be looked up.
+    pub program: Option<std::path::PathBuf>,
+}
+
+/// Fingerprints outgoing TLS connections. Linux only; needs root.
+pub fn start_tls(sender: SyncSender<TlsHello>) -> Result<String, PlatformError> {
+    #[cfg(target_os = "linux")]
+    {
+        linux::start_tls(sender)
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = sender;
+        Err(PlatformError::Unsupported("TLS fingerprinting"))
+    }
+}
+
 /// The enforcing responder for this platform.
 pub fn system_responder() -> Result<Arc<dyn Responder>, PlatformError> {
     #[cfg(target_os = "linux")]

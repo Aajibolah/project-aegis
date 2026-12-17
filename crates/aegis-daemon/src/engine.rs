@@ -74,6 +74,8 @@ pub enum IncidentKind {
     Dns,
     /// Password guessing over SSH, read from sshd's own log.
     Ssh,
+    /// An outgoing TLS connection made by software on the block list.
+    Tls,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -219,6 +221,8 @@ pub struct Engine {
     notices: Vec<Notice>,
     /// Volumes waiting to be snapshotted, and when each was last asked for.
     snapshots: Vec<(String, String)>,
+    /// Fingerprints already logged.
+    tls_seen: HashSet<String>,
     snapshot_asked: HashMap<String, u64>,
     dns: TunnelTracker,
     ssh: BruteTracker,
@@ -297,6 +301,7 @@ impl Engine {
             forest: None,
             notices: Vec::new(),
             snapshots: Vec::new(),
+            tls_seen: HashSet::new(),
             snapshot_asked: HashMap::new(),
             dns: TunnelTracker::new(60_000, rules_burst),
             dns_odd: VecDeque::new(),
@@ -923,6 +928,73 @@ impl Engine {
         }
     }
 
+    /// Adds to the block list of a running engine; used by the simulator.
+    pub(crate) fn block_fingerprint(&mut self, ja4: &str) {
+        let list = &mut self.config.rules.tls_blocklist;
+        if !list.iter().any(|f| f == ja4) {
+            list.push(ja4.to_string());
+        }
+    }
+
+    /// The JA4 of one outgoing TLS connection. Opens a machine-level incident
+    /// when it is on the block list. It never blocks anything itself.
+    pub fn tls_hello(&mut self, ja4: &str, destination: &str, program: Option<&Path>) {
+        let program = program.map_or_else(
+            || "a program that had already disconnected".to_string(),
+            |p| p.display().to_string(),
+        );
+        let rules = &self.config.rules;
+        if rules.tls_log && self.tls_seen.len() < 1000 && self.tls_seen.insert(ja4.to_string()) {
+            tracing::info!("new TLS fingerprint {ja4} from {program} to {destination}");
+        }
+        if !rules.tls_blocklist.iter().any(|f| f == ja4) {
+            return;
+        }
+        let note =
+            format!("{program} connected to {destination} with blocked TLS fingerprint {ja4}");
+        let now = crate::unix_secs();
+        let open = self
+            .incidents
+            .values_mut()
+            .find(|i| i.kind == IncidentKind::Tls && i.is_open());
+        let (id, fresh) = match open {
+            Some(i) => {
+                // The same connection over and over is one line, not thousands.
+                if i.log.last().is_some_and(|l| l.ends_with(&note)) {
+                    return;
+                }
+                i.updated_at = now;
+                push_log(i, note.clone());
+                (i.id.clone(), false)
+            }
+            None => {
+                let id = incident_id();
+                self.incidents.insert(
+                    id.clone(),
+                    Incident {
+                        id: id.clone(),
+                        kind: IncidentKind::Tls,
+                        process: NO_PROCESS,
+                        binary: PathBuf::from("tls connections"),
+                        identity: ProcessIdentity::default(),
+                        tier: ThreatTier::Alert,
+                        status: IncidentStatus::Alert,
+                        score: 0.7,
+                        opened_at: now,
+                        updated_at: now,
+                        log: vec![note.clone()],
+                    },
+                );
+                (id, true)
+            }
+        };
+        tracing::warn!("{note}");
+        self.dirty = true;
+        if fresh {
+            self.notice("incident", &id, 1, 0.7, Path::new("tls connections"), note);
+        }
+    }
+
     /// Opens an incident saying saved state failed its integrity check. It stays
     /// open until an operator acknowledges it with a signed token.
     pub fn integrity_alert(&mut self, note: String) {
@@ -1540,6 +1612,30 @@ pub(crate) mod tests {
             play(&mut engine, Scenario::Ransomware, now + 60_000);
             assert_eq!(engine.take_snapshot_requests().len(), expected, "{mode:?}");
         }
+    }
+
+    #[test]
+    fn only_a_listed_tls_fingerprint_opens_an_incident() {
+        let keys = OperatorKeys::generate();
+        let (mut engine, _) = trained(Mode::Enforce, Arc::default(), &keys, 2);
+        let bad = "t13d1516h2_8daaf6152771_e5627efa2ab1";
+        engine.config.rules.tls_blocklist = vec![bad.into()];
+        engine.tls_hello(
+            "t13d0000h2_000000000000_000000000000",
+            "203.0.113.5:443",
+            None,
+        );
+        for _ in 0..50 {
+            engine.tls_hello(bad, "203.0.113.5:443", Some(Path::new("/tmp/x")));
+        }
+        let tls: Vec<_> = engine
+            .incidents()
+            .into_iter()
+            .filter(|i| i.kind == IncidentKind::Tls)
+            .collect();
+        assert_eq!(tls.len(), 1);
+        assert_eq!(tls[0].log.len(), 1);
+        assert!(tls[0].log[0].contains("/tmp/x"));
     }
 
     #[test]

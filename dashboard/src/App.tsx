@@ -110,6 +110,7 @@ function Simulator({ token }: { token: string }) {
           ["command", "Risky command run"],
           ["dns-tunnel", "DNS tunnelling"],
           ["ssh-guessing", "SSH password guessing"],
+          ["tls-fingerprint", "Blocked TLS client"],
         ].map(([id, label]) => (
           <Button key={id} size="sm" variant="secondary" onClick={() => run(id)}>
             {label}

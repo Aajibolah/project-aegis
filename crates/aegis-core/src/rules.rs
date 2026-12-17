@@ -328,7 +328,7 @@ pub struct Rules {
     /// snapshots, adds an account or enables a service (Linux).
     pub command_watch: bool,
     /// Volumes to snapshot when a program is contained, as
-    /// `btrfs:/path` or `zfs:pool/dataset`. Empty turns this off.
+    /// `btrfs:/path`, `zfs:pool/dataset` or `lvm:group/volume`. Empty turns this off.
     pub snapshot_volumes: Vec<String>,
     /// JA4 fingerprints of TLS software that should not be connecting out from
     /// this machine (Linux, root).
@@ -555,7 +555,7 @@ impl Rules {
             .any(|v| crate::snapshot::Volume::parse(v).is_none())
         {
             return Err(RulesError::Invalid(
-                "snapshot_volumes entries must look like btrfs:/path or zfs:pool/dataset",
+                "snapshot_volumes entries must look like btrfs:/path zfs:pool/dataset or lvm:group/volume",
             ));
         }
         for e in &self.egress {

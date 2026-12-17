@@ -1,10 +1,12 @@
 //! Which volumes to snapshot when a program is contained. An entry is
-//! `btrfs:/path/to/subvolume` or `zfs:pool/dataset`.
+//! `btrfs:/path/to/subvolume`, `zfs:pool/dataset` or `lvm:group/volume`.
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Volume {
     Btrfs(String),
     Zfs(String),
+    /// Volume group and logical volume.
+    Lvm(String, String),
 }
 
 impl Volume {
@@ -22,6 +24,15 @@ impl Volume {
                         .all(|c| c.is_ascii_alphanumeric() || "_.-:/".contains(c)) =>
             {
                 Some(Self::Zfs(name.to_string()))
+            }
+            ("lvm", name) => {
+                let plain = |p: &str| {
+                    p.starts_with(|c: char| c.is_ascii_alphanumeric() || c == '_')
+                        && p.chars()
+                            .all(|c| c.is_ascii_alphanumeric() || "_.+-".contains(c))
+                };
+                let (group, volume) = name.split_once('/')?;
+                (plain(group) && plain(volume)).then(|| Self::Lvm(group.into(), volume.into()))
             }
             _ => None,
         }
@@ -42,6 +53,10 @@ mod tests {
             Volume::parse("zfs:tank/home"),
             Some(Volume::Zfs("tank/home".into()))
         );
+        assert_eq!(
+            Volume::parse("lvm:vg0/home"),
+            Some(Volume::Lvm("vg0".into(), "home".into()))
+        );
         for bad in [
             "btrfs:relative",
             "btrfs:/a/../b",
@@ -49,6 +64,9 @@ mod tests {
             "zfs:tank@x",
             "zfs:tank home",
             "lvm:/dev/x",
+            "lvm:vg",
+            "lvm:vg/-n",
+            "lvm:vg/a/b",
             "/srv",
         ] {
             assert_eq!(Volume::parse(bad), None, "{bad}");

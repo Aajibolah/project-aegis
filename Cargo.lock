@@ -14,7 +14,7 @@ dependencies = [
 
 [[package]]
 name = "aegis-bench"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "aegis-core",
  "aegis-crypto",
@@ -30,7 +30,7 @@ dependencies = [
 
 [[package]]
 name = "aegis-cli"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "aegis-core",
  "aegis-crypto",
@@ -51,7 +51,7 @@ dependencies = [
 
 [[package]]
 name = "aegis-core"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "serde",
  "serde_json",
@@ -62,7 +62,7 @@ dependencies = [
 
 [[package]]
 name = "aegis-crypto"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "aes-gcm",
  "base64",
@@ -81,7 +81,7 @@ dependencies = [
 
 [[package]]
 name = "aegis-daemon"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "aegis-core",
  "aegis-crypto",
@@ -89,6 +89,7 @@ dependencies = [
  "aegis-platform",
  "anyhow",
  "axum",
+ "base64",
  "dashmap",
  "hex",
  "hmac",
@@ -109,7 +110,7 @@ dependencies = [
 
 [[package]]
 name = "aegis-ml"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "aegis-core",
  "rand",
@@ -119,7 +120,7 @@ dependencies = [
 
 [[package]]
 name = "aegis-platform"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "aegis-core",
  "libc",

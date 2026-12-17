@@ -143,6 +143,7 @@ fn fleet_sync(
 const INCIDENTS: &str = "incidents.json";
 const NONCES: &str = "nonces.json";
 const APPROVALS: &str = "approvals.json";
+const TLS_ALLOWED: &str = "tls-allowed.json";
 const BASELINE: &str = "baseline.json";
 const QUEUE: usize = 8192;
 /// Version of the saved baseline. Version 0.2.0 changed the beacon and
@@ -364,6 +365,13 @@ fn persist(shared: &Shared, state: &StateDir, simulate: bool, baseline: bool) {
             shared.engine().dirty = true;
         }
     }
+    let allowed = shared.engine().take_tls_allowed_if_changed();
+    if let Some(list) = allowed {
+        if let Err(e) = state.save_signed(TLS_ALLOWED, &list) {
+            tracing::error!("cannot save the TLS allow list: {e:#}");
+            shared.engine().tls_allowed_dirty = true;
+        }
+    }
     if let Some(d) = detector {
         let saved = SavedBaseline {
             format: BASELINE_FORMAT,
@@ -572,6 +580,13 @@ pub async fn run(options: Options) -> Result<()> {
                 "the saved program approvals were discarded; approve them again if they are still wanted: {why}"
             )),
         }
+        match state.load_signed::<aegis_core::tls::TlsAllow>(TLS_ALLOWED)? {
+            Signed::Missing => {}
+            Signed::Valid(list) | Signed::Legacy(list) => engine.restore_tls_allowed(list),
+            Signed::Tampered(why) => alerts.push(format!(
+                "the saved TLS allow list was discarded; learn or import it again: {why}"
+            )),
+        }
         for note in alerts {
             engine.integrity_alert(note);
         }
@@ -706,7 +721,11 @@ pub async fn run(options: Options) -> Result<()> {
     let (tls_tx, tls_rx) = sync_channel::<aegis_platform::TlsHello>(1024);
     let tls_wanted = {
         let engine = shared.engine();
-        engine.rules().tls_log || !engine.rules().tls_blocklist.is_empty()
+        let rules = engine.rules();
+        rules.tls_log
+            || rules.tls_learn
+            || !rules.tls_blocklist.is_empty()
+            || !engine.tls_allowed.is_empty()
     };
     let tls_rx = if !simulate && tls_wanted {
         match aegis_platform::start_tls(tls_tx) {

@@ -6,6 +6,7 @@ Released versions and planned capabilities. Dates and details for each release a
 
 | Version | Scope |
 |---|---|
+| 0.7.0 | Fleet single sign-on (OIDC). Per-program TLS allow list |
 | 0.6.0 | TLS client fingerprinting (JA4). LVM snapshots at containment |
 | 0.5.0 | Command-line and SSH authentication monitoring (Linux). Fleet web console. Btrfs and ZFS snapshots at containment. Opt-in telemetry |
 | 0.4.0 | Decoy, lineage, backup and persistence signals. Egress policies and DNS analysis. Alerting and tamper-evident audit log. Hardware-backed signing. Fleet server with operator-signed policy. Evaluation harness. Windows detection agent. Build attestations and SBOM |
@@ -24,7 +25,6 @@ Released versions and planned capabilities. Dates and details for each release a
 - eBPF sensors
 - Copy-on-write snapshots before damage
 - TPM-sealed operator and recovery keys
-- Native OIDC sign-in for the fleet server
 
 ## Under evaluation
 

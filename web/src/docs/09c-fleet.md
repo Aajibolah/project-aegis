@@ -60,8 +60,30 @@ People sign in with a bearer token, or through an SSO proxy (oauth2-proxy, Authe
 aegisd fleet status --url https://fleet.example.com --token VIEWER_TOKEN
 ```
 
+## Single sign-on with OpenID Connect
+
+For people who sign in with Google, Microsoft Entra, Okta, Keycloak or another OpenID Connect provider, add this to `fleet.toml`:
+
+```toml
+[oidc]
+issuer = "https://accounts.example.com"
+client_id = "aegis-fleet"
+client_secret = "from your provider"
+redirect_url = "https://fleet.example.com/auth/callback"
+
+[[user]]
+name = "alice@example.com"
+role = "admin"
+```
+
+In your provider, register `redirect_url` as an allowed redirect for a confidential web application. The page then shows **Sign in with single sign-on**. Only people listed as `[[user]]`, named by their verified email address (or by another claim, set with `user_claim`), can sign in, and each gets the role you gave them. Everyone else is refused, even with a valid token, and every sign-in or refusal goes in the audit log.
+
+How it stays safe: the server uses the authorization code flow with PKCE, a one-use `state` and a `nonce`. It fetches the ID token itself from the provider over TLS and checks issuer, audience, expiry and nonce. A browser never hands it a token to trust. The session is an HttpOnly cookie, lasting eight hours, and anything that changes data needs an extra header that another website cannot add. `issuer` and `redirect_url` must be `https://`.
+
+Not done: a provider's group claims are not mapped to roles (list people one by one), and sessions are forgotten when the server restarts. It has been tested against a stand-in provider, not yet against a live one.
+
 ## What the fleet server does not have
 
-- **No built-in SSO** (OIDC or SAML). It relies on your proxy.
+- **No SAML.** OpenID Connect is built in; for SAML use a proxy.
 - **No remote unlock.** Releasing an incident still needs a signed token on that machine, on purpose.
 - It keeps the last 5000 alerts in memory; the tamper-evident audit log in its state folder is the permanent record.

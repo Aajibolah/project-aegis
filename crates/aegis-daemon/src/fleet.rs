@@ -36,7 +36,11 @@ use axum::{
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 
-use crate::{audit::AuditLog, state::StateDir};
+use crate::{
+    audit::AuditLog,
+    oidc::{self, OidcConfig, Provider},
+    state::StateDir,
+};
 
 /// What an agent reports. Owned text, because it arrives over the network.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -87,6 +91,9 @@ pub struct FleetConfig {
     tokens: Vec<TokenEntry>,
     #[serde(rename = "user")]
     users: Vec<UserEntry>,
+    /// Sign-in through an OpenID Connect provider. People still have to be
+    /// listed as `[[user]]`, named by the provider's `user_claim`.
+    oidc: Option<OidcConfig>,
 }
 
 impl FleetConfig {
@@ -97,6 +104,12 @@ impl FleetConfig {
         }
         if c.tokens.iter().any(|t| t.name.trim().is_empty()) {
             bail!("every token needs a name");
+        }
+        if let Some(o) = &c.oidc {
+            o.validate()?;
+            if c.users.is_empty() {
+                bail!("[oidc] is set but no [[user]] is listed, so nobody could sign in");
+            }
         }
         Ok(c)
     }
@@ -125,7 +138,29 @@ struct Inner {
     audit: Option<AuditLog>,
 }
 
+/// A sign-in that has been started and not finished.
+struct Pending {
+    nonce: String,
+    verifier: String,
+    at: u64,
+}
+
+struct Session {
+    who: Who,
+    expires: u64,
+}
+
+const SESSION_SECS: u64 = 8 * 3600;
+const PENDING_SECS: u64 = 600;
+const COOKIE: &str = "aegis_fleet";
+/// Cookie-signed requests that change something must carry this header, which
+/// a web page on another site cannot add without our permission.
+const CSRF_HEADER: &str = "x-aegis-fleet";
+
 pub struct Fleet {
+    provider: std::sync::OnceLock<Provider>,
+    pending: Mutex<std::collections::HashMap<String, Pending>>,
+    sessions: Mutex<std::collections::HashMap<String, Session>>,
     config: FleetConfig,
     operator_key: VerifyingKey,
     state: StateDir,
@@ -134,7 +169,7 @@ pub struct Fleet {
 
 type App = Arc<Fleet>;
 
-#[derive(Clone)]
+#[derive(Clone, Debug)]
 struct Who {
     name: String,
     role: Role,
@@ -145,6 +180,9 @@ impl Fleet {
         let policy: Option<SignedPolicy> = state.load_json(POLICY_FILE)?;
         let audit = AuditLog::open(&state).ok();
         Ok(Arc::new(Self {
+            provider: std::sync::OnceLock::new(),
+            pending: Mutex::new(Default::default()),
+            sessions: Mutex::new(Default::default()),
             config,
             operator_key,
             state,
@@ -161,7 +199,8 @@ impl Fleet {
         self.inner.lock().unwrap_or_else(|p| p.into_inner())
     }
 
-    fn who(&self, headers: &axum::http::HeaderMap, from: SocketAddr) -> Option<Who> {
+    /// Who is asking, and whether that came from a browser cookie.
+    fn who(&self, headers: &axum::http::HeaderMap, from: SocketAddr) -> Option<(Who, bool)> {
         let bearer = headers
             .get(header::AUTHORIZATION)
             .and_then(|h| h.to_str().ok())
@@ -172,27 +211,56 @@ impl Fleet {
                 .tokens
                 .iter()
                 .find(|e| constant_time_eq(e.secret.as_bytes(), t.as_bytes()))
-                .map(|e| Who {
-                    name: e.name.clone(),
-                    role: e.role,
+                .map(|e| {
+                    (
+                        Who {
+                            name: e.name.clone(),
+                            role: e.role,
+                        },
+                        false,
+                    )
                 });
         }
         // Only a proxy on this machine may vouch for a person.
-        let header = self
+        if let Some(header) = self
             .config
             .sso_header
             .as_ref()
-            .filter(|_| from.ip().is_loopback())?;
-        let user = headers.get(header)?.to_str().ok()?;
-        self.config
-            .users
-            .iter()
-            .find(|u| u.name == user)
-            .map(|u| Who {
-                name: u.name.clone(),
-                role: u.role,
-            })
+            .filter(|_| from.ip().is_loopback())
+        {
+            if let Some(user) = headers.get(header).and_then(|v| v.to_str().ok()) {
+                return self.config.users.iter().find(|u| u.name == user).map(|u| {
+                    (
+                        Who {
+                            name: u.name.clone(),
+                            role: u.role,
+                        },
+                        false,
+                    )
+                });
+            }
+        }
+        let id = cookie(headers, COOKIE)?;
+        let mut sessions = self.sessions.lock().unwrap_or_else(|p| p.into_inner());
+        let found = sessions.get(&id)?;
+        if found.expires <= now() {
+            sessions.remove(&id);
+            return None;
+        }
+        Some((found.who.clone(), true))
     }
+}
+
+/// One cookie's value from a request.
+fn cookie(headers: &axum::http::HeaderMap, name: &str) -> Option<String> {
+    headers
+        .get_all(header::COOKIE)
+        .iter()
+        .filter_map(|v| v.to_str().ok())
+        .flat_map(|v| v.split(';'))
+        .filter_map(|c| c.trim().split_once('='))
+        .find(|(k, _)| *k == name)
+        .map(|(_, v)| v.to_string())
 }
 
 fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
@@ -210,7 +278,17 @@ async fn authenticate(
     next: Next,
 ) -> Response {
     match app.who(request.headers(), from) {
-        Some(who) => {
+        Some((who, by_cookie)) => {
+            let reads = matches!(
+                *request.method(),
+                axum::http::Method::GET | axum::http::Method::HEAD
+            );
+            if by_cookie && !reads && !request.headers().contains_key(CSRF_HEADER) {
+                return fail(
+                    StatusCode::FORBIDDEN,
+                    "a browser session must send the X-Aegis-Fleet header",
+                );
+            }
             request.extensions_mut().insert(who);
             next.run(request).await
         }
@@ -296,6 +374,187 @@ async fn notice(
         inner.notices.pop_front();
     }
     StatusCode::NO_CONTENT.into_response()
+}
+
+fn page(status: StatusCode, text: &str) -> Response {
+    (
+        status,
+        [
+            (header::CONTENT_TYPE, "text/plain; charset=utf-8"),
+            (header::CACHE_CONTROL, "no-store"),
+        ],
+        format!("{text}\n"),
+    )
+        .into_response()
+}
+
+fn sso_ready(app: &App) -> Option<(&OidcConfig, &Provider)> {
+    Some((app.config.oidc.as_ref()?, app.provider.get()?))
+}
+
+/// Whether the page should offer "Sign in with SSO".
+async fn auth_status(State(app): State<App>) -> Response {
+    Json(json!({ "oidc": sso_ready(&app).is_some() })).into_response()
+}
+
+/// Sends the browser to the provider.
+async fn login(State(app): State<App>) -> Response {
+    let Some((cfg, provider)) = sso_ready(&app) else {
+        return page(StatusCode::NOT_FOUND, "single sign-on is not set up");
+    };
+    let (state, nonce, verifier) = (
+        oidc::random_token(),
+        oidc::random_token(),
+        oidc::random_token(),
+    );
+    let url = oidc::authorize_url(cfg, provider, &state, &nonce, &verifier);
+    let at = now();
+    let mut pending = app.pending.lock().unwrap_or_else(|p| p.into_inner());
+    pending.retain(|_, p| at.saturating_sub(p.at) < PENDING_SECS);
+    if pending.len() >= 200 {
+        return page(
+            StatusCode::TOO_MANY_REQUESTS,
+            "too many sign-ins in progress, try again shortly",
+        );
+    }
+    pending.insert(
+        state,
+        Pending {
+            nonce,
+            verifier,
+            at,
+        },
+    );
+    (
+        StatusCode::FOUND,
+        [
+            (header::LOCATION, url),
+            (header::CACHE_CONTROL, "no-store".to_string()),
+        ],
+    )
+        .into_response()
+}
+
+#[derive(Deserialize)]
+struct Callback {
+    code: Option<String>,
+    state: Option<String>,
+}
+
+/// Where the provider sends people back.
+async fn callback(
+    State(app): State<App>,
+    axum::extract::Query(q): axum::extract::Query<Callback>,
+) -> Response {
+    let Some((cfg, provider)) = sso_ready(&app) else {
+        return page(StatusCode::NOT_FOUND, "single sign-on is not set up");
+    };
+    let (Some(code), Some(state)) = (q.code, q.state) else {
+        return page(
+            StatusCode::BAD_REQUEST,
+            "the provider did not approve the sign-in",
+        );
+    };
+    // A state works once, whatever happens next.
+    let pending = app
+        .pending
+        .lock()
+        .unwrap_or_else(|p| p.into_inner())
+        .remove(&state);
+    let Some(pending) = pending.filter(|p| now().saturating_sub(p.at) < PENDING_SECS) else {
+        return page(
+            StatusCode::BAD_REQUEST,
+            "this sign-in expired or was already used; start again",
+        );
+    };
+    let (cfg2, provider2) = (cfg.clone(), provider.clone());
+    let verifier = pending.verifier.clone();
+    let token =
+        tokio::task::spawn_blocking(move || oidc::exchange(&cfg2, &provider2, &code, &verifier))
+            .await;
+    let checked = match token {
+        Ok(Ok(t)) => oidc::check_id_token(&t, cfg, &pending.nonce, now()),
+        Ok(Err(e)) => Err(e),
+        Err(e) => Err(e.into()),
+    };
+    let audit = |app: &App, what: &str, detail: String| {
+        if let Some(log) = app.inner().audit.as_mut() {
+            let _ = log.append(what, &detail);
+        }
+    };
+    let name = match checked {
+        Ok(n) => n,
+        Err(e) => {
+            audit(&app, "fleet_login_failed", e.to_string());
+            return page(StatusCode::UNAUTHORIZED, "sign-in failed");
+        }
+    };
+    let Some(entry) = app.config.users.iter().find(|u| u.name == name) else {
+        audit(&app, "fleet_login_denied", format!("{name} is not listed"));
+        return page(
+            StatusCode::FORBIDDEN,
+            "you are not allowed to use this fleet server",
+        );
+    };
+    let id = oidc::random_token();
+    {
+        let at = now();
+        let mut sessions = app.sessions.lock().unwrap_or_else(|p| p.into_inner());
+        sessions.retain(|_, s| s.expires > at);
+        if sessions.len() >= 1000 {
+            return page(StatusCode::SERVICE_UNAVAILABLE, "too many sessions");
+        }
+        sessions.insert(
+            id.clone(),
+            Session {
+                who: Who {
+                    name: entry.name.clone(),
+                    role: entry.role,
+                },
+                expires: at + SESSION_SECS,
+            },
+        );
+    }
+    audit(
+        &app,
+        "fleet_login",
+        format!("{} signed in as {:?}", entry.name, entry.role),
+    );
+    let secure = if cfg.secure_cookie() { "; Secure" } else { "" };
+    (
+        StatusCode::FOUND,
+        [
+            (header::LOCATION, "/".to_string()),
+            (header::CACHE_CONTROL, "no-store".to_string()),
+            (
+                header::SET_COOKIE,
+                format!(
+                    "{COOKIE}={id}; HttpOnly; SameSite=Lax; Path=/; Max-Age={SESSION_SECS}{secure}"
+                ),
+            ),
+        ],
+    )
+        .into_response()
+}
+
+async fn logout(State(app): State<App>, request: Request) -> Response {
+    if !request.headers().contains_key(CSRF_HEADER) {
+        return page(StatusCode::FORBIDDEN, "missing X-Aegis-Fleet header");
+    }
+    if let Some(id) = cookie(request.headers(), COOKIE) {
+        app.sessions
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .remove(&id);
+    }
+    (
+        StatusCode::NO_CONTENT,
+        [(
+            header::SET_COOKIE,
+            format!("{COOKIE}=; HttpOnly; SameSite=Lax; Path=/; Max-Age=0"),
+        )],
+    )
+        .into_response()
 }
 
 async fn whoami(Extension(who): Extension<Who>) -> Response {
@@ -423,6 +682,7 @@ async fn put_policy(
 }
 
 pub fn router(app: App) -> Router {
+    let app_for_auth = app.clone();
     Router::new()
         .route("/fleet/heartbeat", post(heartbeat))
         .route("/fleet/notice", post(notice))
@@ -433,6 +693,16 @@ pub fn router(app: App) -> Router {
         .layer(middleware::from_fn_with_state(app.clone(), authenticate))
         .with_state(app)
         .merge(ui_router())
+        .merge(auth_router(app_for_auth))
+}
+
+fn auth_router(app: App) -> Router {
+    Router::new()
+        .route("/auth/status", get(auth_status))
+        .route("/auth/login", get(login))
+        .route("/auth/callback", get(callback))
+        .route("/auth/logout", post(logout))
+        .with_state(app)
 }
 
 /// Runs the server until interrupted.
@@ -450,6 +720,13 @@ pub async fn serve(state: StateDir, listen: SocketAddr, allow_remote: bool) -> R
     let key = aegis_crypto::OperatorKeys::load_public(&state.file("operator.pub"))
         .context("the fleet folder needs operator.pub (the operator's public key)")?;
     let app = Fleet::new(state, config, key)?;
+    if let Some(cfg) = app.config.oidc.clone() {
+        let provider = tokio::task::spawn_blocking(move || oidc::discover(&cfg))
+            .await?
+            .context("cannot set up single sign-on")?;
+        let _ = app.provider.set(provider);
+        tracing::info!("single sign-on is on: /auth/login");
+    }
     let listener = tokio::net::TcpListener::bind(listen).await?;
     tracing::info!("fleet server on http://{listen}");
     axum::serve(
@@ -659,6 +936,242 @@ role = "viewer"
         )
         .await;
         assert!(all.contains("\"machine\":\"web-1\""));
+    }
+
+    /// A stand-in for the provider's token endpoint: answers every request
+    /// with an ID token made from whatever claims the test has set.
+    fn mock_provider(claims: Arc<Mutex<serde_json::Value>>) -> String {
+        use base64::{engine::general_purpose::URL_SAFE_NO_PAD as B64, Engine};
+        use std::io::{Read, Write};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}/token", listener.local_addr().unwrap());
+        std::thread::spawn(move || {
+            for stream in listener.incoming() {
+                let Ok(mut s) = stream else { break };
+                let mut buf = [0u8; 8192];
+                let mut got = Vec::new();
+                // Read the request headers and then the body.
+                loop {
+                    let n = s.read(&mut buf).unwrap_or(0);
+                    got.extend_from_slice(&buf[..n]);
+                    let text = String::from_utf8_lossy(&got).into_owned();
+                    if let Some((head, body)) = text.split_once("\r\n\r\n") {
+                        let len = head
+                            .lines()
+                            .find_map(|l| {
+                                l.to_lowercase()
+                                    .strip_prefix("content-length:")
+                                    .map(|v| v.trim().parse::<usize>().unwrap_or(0))
+                            })
+                            .unwrap_or(0);
+                        if body.len() >= len || n == 0 {
+                            break;
+                        }
+                    } else if n == 0 {
+                        break;
+                    }
+                }
+                let claims = claims.lock().unwrap().clone();
+                let jwt = format!(
+                    "{}.{}.sig",
+                    B64.encode("{}"),
+                    B64.encode(claims.to_string())
+                );
+                let body =
+                    serde_json::json!({ "id_token": jwt, "token_type": "Bearer" }).to_string();
+                let _ = write!(
+                    s,
+                    "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    body.len()
+                );
+            }
+        });
+        url
+    }
+
+    async fn raw(
+        app: &App,
+        method: &str,
+        path: &str,
+        headers: &[(&str, &str)],
+    ) -> (StatusCode, axum::http::HeaderMap, String) {
+        let mut b = axum::http::Request::builder().method(method).uri(path);
+        for (k, v) in headers {
+            b = b.header(*k, *v);
+        }
+        let mut request = b.body(Body::empty()).unwrap();
+        request.extensions_mut().insert(ConnectInfo(
+            "203.0.113.9:5000".parse::<SocketAddr>().unwrap(),
+        ));
+        let response = router(app.clone()).oneshot(request).await.unwrap();
+        let (status, headers) = (response.status(), response.headers().clone());
+        let bytes = axum::body::to_bytes(response.into_body(), 1 << 20)
+            .await
+            .unwrap();
+        (
+            status,
+            headers,
+            String::from_utf8_lossy(&bytes).into_owned(),
+        )
+    }
+
+    fn query(location: &str, key: &str) -> String {
+        location
+            .split(['?', '&'])
+            .find_map(|p| p.strip_prefix(&format!("{key}=")))
+            .unwrap()
+            .to_string()
+    }
+
+    fn sso_app(token_endpoint: String) -> (App, tempfile::TempDir) {
+        let dir = tempfile::tempdir().unwrap();
+        let config = format!(
+            "{CONFIG}\n[oidc]\nissuer = \"https://id.example\"\nclient_id = \"aegis\"\nclient_secret = \"s3cret-s3cret\"\nredirect_url = \"https://fleet.example/auth/callback\"\n\n[[user]]\nname = \"admin@example.com\"\nrole = \"admin\"\n"
+        );
+        let app = Fleet::new(
+            StateDir(dir.path().to_path_buf()),
+            FleetConfig::parse(&config).unwrap(),
+            OperatorKeys::generate().signing.verifying_key(),
+        )
+        .unwrap();
+        let _ = app.provider.set(Provider {
+            authorization_endpoint: "https://id.example/auth".into(),
+            token_endpoint,
+        });
+        (app, dir)
+    }
+
+    #[tokio::test]
+    async fn single_sign_on_signs_in_only_listed_people_and_guards_changes() {
+        let claims = Arc::new(Mutex::new(serde_json::json!({})));
+        let (app, _dir) = sso_app(mock_provider(claims.clone()));
+        let (_, _, status) = raw(&app, "GET", "/auth/status", &[]).await;
+        assert!(status.contains("true"));
+
+        // Starts at the provider, with PKCE and a fresh state each time.
+        let (code, headers, _) = raw(&app, "GET", "/auth/login", &[]).await;
+        assert_eq!(code, StatusCode::FOUND);
+        let to = headers[header::LOCATION].to_str().unwrap().to_string();
+        assert!(
+            to.starts_with("https://id.example/auth?") && to.contains("code_challenge_method=S256")
+        );
+        let (state, nonce) = (query(&to, "state"), query(&to, "nonce"));
+
+        let good = |who: &str, nonce: &str| serde_json::json!({"iss":"https://id.example","aud":"aegis","exp":crate::unix_secs()+600,"iat":crate::unix_secs(),"nonce":nonce,"email":who,"email_verified":true});
+        // An unlisted person is refused even with a valid token.
+        *claims.lock().unwrap() = good("mallory@example.com", &nonce);
+        let (code, _, _) = raw(
+            &app,
+            "GET",
+            &format!("/auth/callback?code=c&state={state}"),
+            &[],
+        )
+        .await;
+        assert_eq!(code, StatusCode::FORBIDDEN);
+        // A state cannot be used twice.
+        let (code, _, _) = raw(
+            &app,
+            "GET",
+            &format!("/auth/callback?code=c&state={state}"),
+            &[],
+        )
+        .await;
+        assert_eq!(code, StatusCode::BAD_REQUEST);
+        // An invented state is refused.
+        let (code, _, _) = raw(&app, "GET", "/auth/callback?code=c&state=nope", &[]).await;
+        assert_eq!(code, StatusCode::BAD_REQUEST);
+
+        // A token for the wrong nonce fails.
+        let (_, headers, _) = raw(&app, "GET", "/auth/login", &[]).await;
+        let to = headers[header::LOCATION].to_str().unwrap().to_string();
+        *claims.lock().unwrap() = good("admin@example.com", "not-the-nonce");
+        let (code, _, _) = raw(
+            &app,
+            "GET",
+            &format!("/auth/callback?code=c&state={}", query(&to, "state")),
+            &[],
+        )
+        .await;
+        assert_eq!(code, StatusCode::UNAUTHORIZED);
+
+        // The right person with the right token gets a cookie.
+        let (_, headers, _) = raw(&app, "GET", "/auth/login", &[]).await;
+        let to = headers[header::LOCATION].to_str().unwrap().to_string();
+        *claims.lock().unwrap() = good("admin@example.com", &query(&to, "nonce"));
+        let (code, headers, _) = raw(
+            &app,
+            "GET",
+            &format!("/auth/callback?code=c&state={}", query(&to, "state")),
+            &[],
+        )
+        .await;
+        assert_eq!(code, StatusCode::FOUND, "{headers:?}");
+        let set = headers[header::SET_COOKIE].to_str().unwrap().to_string();
+        assert!(set.contains("HttpOnly") && set.contains("SameSite=Lax") && set.contains("Secure"));
+        let cookie_header = set.split(';').next().unwrap().to_string();
+
+        let (code, _, body) =
+            raw(&app, "GET", "/fleet/whoami", &[("cookie", &cookie_header)]).await;
+        assert_eq!(code, StatusCode::OK);
+        assert!(body.contains("admin@example.com") && body.contains("admin"));
+        // Reading needs no header, changing does.
+        let (code, _, _) = raw(
+            &app,
+            "PUT",
+            "/fleet/policy",
+            &[
+                ("cookie", &cookie_header),
+                ("content-type", "application/json"),
+            ],
+        )
+        .await;
+        assert_eq!(code, StatusCode::FORBIDDEN);
+        let (code, _, _) = raw(
+            &app,
+            "PUT",
+            "/fleet/policy",
+            &[
+                ("cookie", &cookie_header),
+                ("x-aegis-fleet", "1"),
+                ("content-type", "application/json"),
+            ],
+        )
+        .await;
+        assert_ne!(code, StatusCode::FORBIDDEN);
+        // A forged or missing cookie gives nothing.
+        let (code, _, _) = raw(
+            &app,
+            "GET",
+            "/fleet/whoami",
+            &[("cookie", "aegis_fleet=forged")],
+        )
+        .await;
+        assert_eq!(code, StatusCode::UNAUTHORIZED);
+
+        // Logging out ends it.
+        let (code, _, _) = raw(&app, "POST", "/auth/logout", &[("cookie", &cookie_header)]).await;
+        assert_eq!(code, StatusCode::FORBIDDEN);
+        let (code, _, _) = raw(
+            &app,
+            "POST",
+            "/auth/logout",
+            &[("cookie", &cookie_header), ("x-aegis-fleet", "1")],
+        )
+        .await;
+        assert_eq!(code, StatusCode::NO_CONTENT);
+        let (code, _, _) = raw(&app, "GET", "/fleet/whoami", &[("cookie", &cookie_header)]).await;
+        assert_eq!(code, StatusCode::UNAUTHORIZED);
+    }
+
+    #[test]
+    fn single_sign_on_needs_listed_people() {
+        let text = format!(
+            "{CONFIG}\n[oidc]\nissuer = \"https://id.example\"\nclient_id = \"a\"\nclient_secret = \"s3cret-s3cret\"\nredirect_url = \"https://f.example/auth/callback\"\n"
+        );
+        // CONFIG already lists a viewer, so remove it to test the empty case.
+        let empty = text.replace("[[user]]\nname = \"alice\"\nrole = \"viewer\"\n", "");
+        assert!(FleetConfig::parse(&empty).is_err());
+        assert!(FleetConfig::parse(&text).is_ok());
     }
 
     #[tokio::test]

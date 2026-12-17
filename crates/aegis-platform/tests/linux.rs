@@ -517,3 +517,79 @@ fn a_btrfs_snapshot_keeps_the_old_contents() {
     assert_eq!(kept.unwrap().unwrap(), b"before");
     assert!(read_only.unwrap(), "the snapshot could be written to");
 }
+
+#[test]
+#[ignore = "needs root"]
+fn outgoing_tls_hellos_are_fingerprinted() {
+    let (tx, rx) = mpsc::sync_channel(64);
+    aegis_platform::start_tls(tx).unwrap();
+    // The server only has to accept and hold the connection open.
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let client = python(
+        "import socket,ssl,sys\nc=ssl.create_default_context()\nc.check_hostname=False\nc.verify_mode=ssl.CERT_NONE\ns=socket.create_connection(('127.0.0.1',int(sys.argv[1])))\nc.wrap_socket(s,server_hostname='example.test')",
+        &[&port.to_string()],
+    );
+    let held = listener.accept().unwrap();
+    let hello = rx
+        .recv_timeout(Duration::from_secs(10))
+        .expect("no ClientHello within 10s");
+    assert!(aegis_core::tls::is_ja4(&hello.ja4), "{}", hello.ja4);
+    assert!(hello.ja4.starts_with("t13d"), "{}", hello.ja4);
+    assert_eq!(hello.destination.port(), port);
+    let program = hello.program.expect("the program was not found");
+    assert!(program.to_string_lossy().contains("python"), "{program:?}");
+    drop((held, client));
+}
+
+/// A throwaway volume group on a file, so no real disk is touched.
+#[test]
+#[ignore = "needs root"]
+fn an_lvm_snapshot_keeps_the_old_contents() {
+    use aegis_core::snapshot::Volume;
+    let output = |program: &str, args: &[&str]| {
+        let out = Command::new(program).args(args).output().expect(program);
+        assert!(
+            out.status.success(),
+            "{program} {args:?}: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        String::from_utf8_lossy(&out.stdout).trim().to_string()
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let image = dir.path().join("disk.img");
+    std::fs::File::create(&image)
+        .unwrap()
+        .set_len(300 * 1024 * 1024)
+        .unwrap();
+    let device = output("losetup", &["--find", "--show", image.to_str().unwrap()]);
+    output("vgcreate", &["aegisci", &device]);
+    output("lvcreate", &["--name", "data", "--size", "100m", "aegisci"]);
+    let origin = "/dev/aegisci/data";
+    // Raw writes to the device stand in for files; no filesystem is needed.
+    let write = |text: &[u8]| {
+        let mut f = std::fs::OpenOptions::new()
+            .write(true)
+            .open(origin)
+            .unwrap();
+        f.write_all(text).unwrap();
+        f.sync_all().unwrap();
+    };
+    write(b"before");
+    let made =
+        aegis_platform::snapshot::take(&Volume::Lvm("aegisci".into(), "data".into()), "aegis-test");
+    write(b"locked");
+    let kept = made.as_ref().map(|name| {
+        let mut start = [0u8; 6];
+        std::io::Read::read_exact(
+            &mut std::fs::File::open(format!("/dev/{name}")).unwrap(),
+            &mut start,
+        )
+        .unwrap();
+        start
+    });
+    output("vgremove", &["--force", "aegisci"]);
+    output("pvremove", &["--force", &device]);
+    output("losetup", &["--detach", &device]);
+    assert_eq!(&kept.unwrap(), b"before");
+}

@@ -50,11 +50,18 @@ const milestones: Milestone[] = [
     points: ["Decoy, lineage, backup and persistence signals", "Egress policies and DNS analysis", "Alerting, audit log, hardware-backed signing", "Fleet server with operator-signed policy", "Evaluation harness and Windows detection agent"],
   },
   {
-    stage: "current",
+    stage: "passed",
     tag: "0.5.0",
     date: "Dec 16, 2026",
     title: "Host visibility and operations",
     points: ["Command-line and SSH authentication monitoring", "Fleet web console", "Volume snapshots at containment", "Opt-in, aggregate-only telemetry"],
+  },
+  {
+    stage: "current",
+    tag: "0.6.0",
+    date: "Dec 17, 2026",
+    title: "Network identification and recovery points",
+    points: ["TLS client fingerprints (JA4)", "LVM snapshots at containment"],
   },
   {
     stage: "upcoming",
@@ -68,7 +75,7 @@ const milestones: Milestone[] = [
     tag: "Planned",
     date: "Not yet scheduled",
     title: "Depth and validation",
-    points: ["Testing against real-world attack samples", "eBPF sensors and copy-on-write snapshots", "TPM-sealed keys, TLS fingerprinting, native OIDC"],
+    points: ["Testing against real-world attack samples", "eBPF sensors and copy-on-write snapshots", "TPM-sealed keys, native OIDC"],
   },
   {
     stage: "upcoming",

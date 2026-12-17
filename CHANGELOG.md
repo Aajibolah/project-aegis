@@ -1,5 +1,17 @@
 # Changelog
 
+## 2026-12-17 WCAST: version 0.6.0
+
+- Version 0.6.0: TLS client fingerprints (JA4) and LVM snapshots. Everything under "unreleased" below up to the 0.5.0 entry is part of it. No macOS download.
+
+## 2026-12-17 WCAST: LVM snapshots (unreleased)
+
+- `snapshot_volumes` also takes `lvm:group/volume`: a read-only LVM snapshot, a tenth of the volume's size unless it is thin. Tested on a real kernel in CI.
+
+## 2026-12-17 WCAST: TLS client fingerprints (unreleased)
+
+- **JA4 fingerprinting.** With `tls_log` or `tls_blocklist` set, the Linux daemon (root) reads the ClientHello of outgoing TLS connections, puts it together when it spans packets, and opens an alert-only incident when its JA4 is listed, naming the program when the connection is still open. Matches the example in the JA4 specification. QUIC is not read.
+
 ## 2026-12-16 WCAST: version 0.5.0
 
 - Version 0.5.0: risky command and SSH password-guessing signs, fleet web page, volume snapshots at containment, opt-in telemetry, and documentation updates. Everything under "unreleased" below up to the 0.4.0 entry is part of it. No macOS download.

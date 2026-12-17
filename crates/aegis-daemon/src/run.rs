@@ -381,6 +381,7 @@ struct Outputs {
     notifier: Option<Notifier>,
     dns_rx: Option<Receiver<(String, u64)>>,
     ssh_rx: Option<Receiver<String>>,
+    tls_rx: Option<Receiver<aegis_platform::TlsHello>>,
 }
 
 fn engine_loop(
@@ -396,6 +397,7 @@ fn engine_loop(
         notifier,
         dns_rx,
         ssh_rx,
+        tls_rx,
     } = outputs;
     let mut saved = Instant::now();
     let threshold = shared.engine().rules().dropped_events_alert;
@@ -432,6 +434,14 @@ fn engine_loop(
         if let Some(rx) = &ssh_rx {
             for line in rx.try_iter().take(500) {
                 shared.engine().ssh_line(&line, crate::unix_ms());
+            }
+        }
+        if let Some(rx) = &tls_rx {
+            for h in rx.try_iter().take(500) {
+                let destination = h.destination.to_string();
+                shared
+                    .engine()
+                    .tls_hello(&h.ja4, &destination, h.program.as_deref());
             }
         }
         let wanted = shared.engine().take_snapshot_requests();
@@ -693,6 +703,25 @@ pub async fn run(options: Options) -> Result<()> {
     } else {
         None
     };
+    let (tls_tx, tls_rx) = sync_channel::<aegis_platform::TlsHello>(1024);
+    let tls_wanted = {
+        let engine = shared.engine();
+        engine.rules().tls_log || !engine.rules().tls_blocklist.is_empty()
+    };
+    let tls_rx = if !simulate && tls_wanted {
+        match aegis_platform::start_tls(tls_tx) {
+            Ok(note) => {
+                tracing::info!("{note}");
+                Some(tls_rx)
+            }
+            Err(e) => {
+                tracing::warn!("TLS fingerprinting is off: {e}");
+                None
+            }
+        }
+    } else {
+        None
+    };
     let (audit, notifier) = if simulate {
         (None, None)
     } else {
@@ -727,6 +756,7 @@ pub async fn run(options: Options) -> Result<()> {
                         notifier,
                         dns_rx,
                         ssh_rx,
+                        tls_rx,
                     },
                 )
             })?

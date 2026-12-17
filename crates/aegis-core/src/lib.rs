@@ -7,6 +7,7 @@ pub mod rules;
 pub mod signals;
 pub mod snapshot;
 pub mod ssh;
+pub mod tls;
 pub mod types;
 
 pub use features::{FeatureVector, Model, ProcessWindow, DIMS};

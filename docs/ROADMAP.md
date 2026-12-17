@@ -11,6 +11,7 @@ What Aegis does today, what is being worked on, and what is waiting on something
 | 0.2.1 | **Approve program** button (pinned by hash) and folder exceptions |
 | 0.3.0 | Inline guard and vault of safe copies, signed saved state with a TPM-ready key, documentation site |
 | 0.4.0 | Decoy files, lineage, backup and persistence signs, egress lists and DNS watch, alerts, tamper-evident audit log, hardware keys, second-opinion forest, `aegis-bench`, fleet server with signed policy, detection-only Windows agent, signed build attestations and parts list |
+| 0.6.0 | TLS client fingerprinting (JA4), LVM snapshots at containment |
 | 0.5.0 | Risky command and SSH password-guessing signs, fleet web page, btrfs and ZFS snapshots at containment, opt-in telemetry |
 
 ## Next
@@ -21,9 +22,8 @@ Validation in dry-run mode on production hosts, with false-positive tuning.
 
 - Tests against realistic attacks in an isolated virtual machine, with recorded detection and false-alarm rates.
 - eBPF sensors, see [EBPF.md](EBPF.md).
-- True copy-on-write snapshots before damage, and LVM snapshots.
+- True copy-on-write snapshots before damage.
 - TPM sealing tried on real hardware, including the recovery key.
-- TLS connection fingerprints (JA3/JA4).
 - Built-in OIDC sign-in for the fleet server (a proxy does it today).
 
 ## Under evaluation

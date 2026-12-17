@@ -358,6 +358,18 @@ async fn simulate(State(app): State<App>, Path(name): Path<String>) -> Response 
         });
         return (StatusCode::ACCEPTED, Json(json!({ "started": name }))).into_response();
     }
+    if name == "tls-fingerprint" {
+        // A demo has an empty block list, so one entry is added for it.
+        const DEMO: &str = "t13i190900_9dc949149365_97f8aa674fd9";
+        let mut engine = app.engine();
+        engine.block_fingerprint(DEMO);
+        engine.tls_hello(
+            DEMO,
+            "198.51.100.23:8443",
+            Some(std::path::Path::new("/tmp/.implant")),
+        );
+        return (StatusCode::ACCEPTED, Json(json!({ "started": name }))).into_response();
+    }
     let Some(kind) = Scenario::parse(&name) else {
         return error(StatusCode::NOT_FOUND, "unknown scenario");
     };

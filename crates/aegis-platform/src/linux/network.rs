@@ -36,7 +36,7 @@ fn outbound(all: &[Socket]) -> impl Iterator<Item = &Socket> {
     })
 }
 
-fn owners(wanted: &HashSet<u64>) -> HashMap<u64, u32> {
+pub(super) fn owners(wanted: &HashSet<u64>) -> HashMap<u64, u32> {
     let mut found = HashMap::new();
     for pid in pids() {
         let Ok(dir) = fs::read_dir(format!("/proc/{pid}/fd")) else {

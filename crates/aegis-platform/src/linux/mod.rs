@@ -22,6 +22,8 @@ mod names;
 mod network;
 mod responder;
 mod ssh;
+mod tls;
+pub use tls::start as start_tls;
 
 pub use responder::LinuxResponder;
 

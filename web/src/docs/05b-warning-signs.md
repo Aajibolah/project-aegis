@@ -47,10 +47,10 @@ Aegis alerts and does not block the address. Keep a tool such as fail2ban or you
 In enforce mode, Aegis can take a read-only snapshot of your volumes the moment it blocks or suspends a program:
 
 ```toml
-snapshot_volumes = ["btrfs:/srv/data", "zfs:tank/home"]
+snapshot_volumes = ["btrfs:/srv/data", "zfs:tank/home", "lvm:vg0/home"]
 ```
 
-A snapshot shows the volume as it was at that moment. Whatever the program changed before then is already changed in it, so this is not a replacement for backups or for the guard's vault. At most one snapshot per volume is taken every ten minutes. Aegis never deletes them: btrfs snapshots are in `.aegis-snapshots` inside the subvolume, ZFS ones are named `@aegis-...`, and you remove them yourself.
+A snapshot shows the volume as it was at that moment. Whatever the program changed before then is already changed in it, so this is not a replacement for backups or for the guard's vault. At most one snapshot per volume is taken every ten minutes. Aegis never deletes them: btrfs snapshots are in `.aegis-snapshots` inside the subvolume, ZFS ones are named `@aegis-...`, and you remove them yourself. An ordinary (not thin) LVM snapshot is given a tenth of the volume's size; if more than that changes afterwards, LVM drops the snapshot.
 
 ## Limits
 

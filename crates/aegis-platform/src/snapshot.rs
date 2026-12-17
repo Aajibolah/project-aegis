@@ -23,6 +23,26 @@ pub fn take(volume: &Volume, tag: &str) -> Result<String, PlatformError> {
                 c.args(["subvolume", "snapshot", "-r", path, &target]);
                 (c, target)
             }
+            Volume::Lvm(group, volume) => {
+                // A snapshot that fills up is dropped by LVM, so it is given a
+                // tenth of the volume. A thin volume needs no size at all.
+                let thin = Command::new("lvs")
+                    .args([
+                        "--noheadings",
+                        "-o",
+                        "segtype",
+                        &format!("{group}/{volume}"),
+                    ])
+                    .output()
+                    .is_ok_and(|o| String::from_utf8_lossy(&o.stdout).trim() == "thin");
+                let mut c = Command::new("lvcreate");
+                c.args(["--snapshot", "--permission", "r", "--name", tag]);
+                if !thin {
+                    c.args(["--extents", "10%ORIGIN"]);
+                }
+                c.arg(format!("{group}/{volume}"));
+                (c, format!("{group}/{tag}"))
+            }
             Volume::Zfs(name) => {
                 let target = format!("{name}@{tag}");
                 let mut c = Command::new("zfs");

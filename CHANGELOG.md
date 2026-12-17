@@ -1,5 +1,9 @@
 # Changelog
 
+## 2026-12-17 WCAST: version 0.6.0
+
+- Version 0.6.0: TLS client fingerprints (JA4) and LVM snapshots. Everything under "unreleased" below up to the 0.5.0 entry is part of it. No macOS download.
+
 ## 2026-12-17 WCAST: LVM snapshots (unreleased)
 
 - `snapshot_volumes` also takes `lvm:group/volume`: a read-only LVM snapshot, a tenth of the volume's size unless it is thin. Tested on a real kernel in CI.

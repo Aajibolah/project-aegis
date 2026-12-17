@@ -2,6 +2,11 @@
 
 What changed in each release, in plain words. The full technical list is in [CHANGELOG.md](https://github.com/Aajibolah/project-aegis/blob/main/CHANGELOG.md) in the repository, and each release has its own notes on the [releases page](https://github.com/Aajibolah/project-aegis/releases).
 
+## 0.6.0 (December 2026)
+
+- Linux: TLS client fingerprints (JA4), with a log of what is normal and an alert for listed ones.
+- LVM joins btrfs and ZFS for snapshots at containment.
+
 ## 0.5.0 (December 2026)
 
 - Linux: alerts for commands that delete snapshots, add accounts or enable services.

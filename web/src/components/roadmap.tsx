@@ -75,7 +75,7 @@ const milestones: Milestone[] = [
     tag: "Planned",
     date: "Not yet scheduled",
     title: "Depth and validation",
-    points: ["Testing against real-world attack samples", "eBPF sensors and copy-on-write snapshots", "TPM-sealed keys, native OIDC"],
+    points: ["Testing against real-world attack samples", "eBPF sensors and copy-on-write snapshots", "TPM-sealed keys"],
   },
   {
     stage: "upcoming",

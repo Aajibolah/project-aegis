@@ -113,6 +113,23 @@ enum AuditAction {
 }
 
 #[derive(Subcommand)]
+enum TlsAction {
+    /// Show what each program is allowed to use.
+    List,
+    /// Allow a fingerprint for a program (full path).
+    Allow { program: String, ja4: String },
+    /// Remove one fingerprint, or the whole program when none is given.
+    Forget {
+        program: String,
+        ja4: Option<String>,
+    },
+    /// Save the list to a file.
+    Export { file: PathBuf },
+    /// Add the contents of a file to the list. Nothing is removed.
+    Import { file: PathBuf },
+}
+
+#[derive(Subcommand)]
 enum TelemetryAction {
     /// Print the message in full, and say whether anything is being sent.
     Show {
@@ -252,6 +269,11 @@ enum Command {
     Telemetry {
         #[command(subcommand)]
         action: TelemetryAction,
+    },
+    /// The TLS fingerprints each program is expected to use.
+    Tls {
+        #[command(subcommand)]
+        action: TlsAction,
     },
     /// Safe copies taken by the inline guard, for undoing damage.
     Vault {
@@ -586,6 +608,62 @@ fn audit(state: &StateDir, action: AuditAction) -> Result<()> {
     Ok(())
 }
 
+/// The allow list is signed like the other saved state. Changes made here
+/// reach a running daemon when it restarts, and a daemon that is learning
+/// would write over them, so turn `tls_learn` off first.
+fn tls_list(state: &StateDir, action: TlsAction) -> Result<()> {
+    use aegis_core::tls::TlsAllow;
+    use aegis_daemon::state::Signed;
+    const FILE: &str = "tls-allowed.json";
+    let mut list = match state.load_signed::<TlsAllow>(FILE)? {
+        Signed::Missing => TlsAllow::default(),
+        Signed::Valid(l) | Signed::Legacy(l) => l,
+        Signed::Tampered(why) => {
+            bail!("the saved list failed its check, so it will not be used or changed: {why}")
+        }
+    };
+    let save = |list: &TlsAllow| state.save_signed(FILE, list);
+    match action {
+        TlsAction::List => {
+            if list.is_empty() {
+                println!("Nothing is allowed yet. Set tls_learn = true in the rules for a while, or use `aegisd tls allow`.");
+            }
+            for (program, fingerprints) in list.programs() {
+                println!("{program}");
+                for f in fingerprints {
+                    println!("  {f}");
+                }
+            }
+        }
+        TlsAction::Allow { program, ja4 } => {
+            if !list.allow(&program, &ja4) {
+                bail!("the program must be a full path and the fingerprint a JA4 such as t13d1516h2_8daaf6152771_e5627efa2ab1");
+            }
+            save(&list)?;
+            println!("Allowed. Restart the daemon to use it.");
+        }
+        TlsAction::Forget { program, ja4 } => {
+            if !list.forget(&program, ja4.as_deref()) {
+                bail!("that entry is not in the list");
+            }
+            save(&list)?;
+            println!("Removed. Restart the daemon to use it.");
+        }
+        TlsAction::Export { file } => {
+            std::fs::write(&file, list.to_json())?;
+            println!("Saved to {}.", file.display());
+        }
+        TlsAction::Import { file } => {
+            let read = TlsAllow::from_json(&std::fs::read_to_string(&file)?)
+                .map_err(|e| anyhow::anyhow!("{}: {e}", file.display()))?;
+            list.merge(read);
+            save(&list)?;
+            println!("Merged. Restart the daemon to use it.");
+        }
+    }
+    Ok(())
+}
+
 fn telemetry_show(rules: Option<&Path>) -> Result<()> {
     let rules = load_rules(rules)?;
     rules.validate()?;
@@ -841,6 +919,7 @@ async fn main() -> Result<()> {
         Command::Decoys { action } => decoys(&state, action)?,
         Command::Audit { action } => audit(&state, action)?,
         Command::NotifyTest { rules } => notify_test(&rules)?,
+        Command::Tls { action } => tls_list(&state, action)?,
         Command::Telemetry { action } => match action {
             TelemetryAction::Show { rules } => telemetry_show(rules.as_deref())?,
         },

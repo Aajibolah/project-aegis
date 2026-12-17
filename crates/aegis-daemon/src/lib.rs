@@ -7,6 +7,7 @@ pub mod engine;
 pub mod exempt;
 pub mod fleet;
 pub mod notify;
+pub mod oidc;
 pub mod run;
 pub mod state;
 pub mod telemetry;

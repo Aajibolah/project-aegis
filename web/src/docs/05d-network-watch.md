@@ -13,6 +13,16 @@ tls_blocklist = ["t13d1516h2_8daaf6152771_e5627efa2ab1"]
 
 Run with `tls_log` for a while to see what is normal on your machine, then list fingerprints you never want to see, for example ones published for attack tools. A match opens an incident naming the destination and, when the connection is still open, the program. It alerts and does not block.
 
+### An allow list for each program
+
+A block list only catches fingerprints you already know are bad. The allow list works the other way round: it learns what each program normally uses and alerts when a program it knows suddenly uses something new, such as a familiar name running a different TLS library.
+
+1. Set `tls_learn = true` and run normally for a few days. Aegis remembers each program's fingerprints in a signed file (`tls-allowed.json`) and alerts on nothing while learning.
+2. Review it with `aegisd tls list`. Remove anything you do not trust with `aegisd tls forget /path/to/program [ja4]`, or add one with `aegisd tls allow /path/to/program ja4`.
+3. Set `tls_learn = false` and restart. From then on a listed program using a fingerprint outside its list opens an alert. Programs that are not listed are not judged.
+
+`aegisd tls export file.json` saves the list and `aegisd tls import file.json` merges one in, so a list learned on one machine can be reviewed once and used on others. Changes made with the command reach a running daemon when it restarts, so turn `tls_learn` off first or the daemon will write over them. Because TLS 1.3 encrypts the server's certificate, Aegis cannot read or pin certificates for most connections; the fingerprint is the part it can see.
+
 Limits: software can copy another program's fingerprint, and many programs share one TLS library, so a match is a lead and not proof. QUIC (HTTP/3) is not read. Turned off unless you set one of the two keys.
 
 ## Egress lists

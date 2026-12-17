@@ -223,6 +223,8 @@ pub struct Engine {
     snapshots: Vec<(String, String)>,
     /// Fingerprints already logged.
     tls_seen: HashSet<String>,
+    pub(crate) tls_allowed: aegis_core::tls::TlsAllow,
+    pub(crate) tls_allowed_dirty: bool,
     snapshot_asked: HashMap<String, u64>,
     dns: TunnelTracker,
     ssh: BruteTracker,
@@ -302,6 +304,8 @@ impl Engine {
             notices: Vec::new(),
             snapshots: Vec::new(),
             tls_seen: HashSet::new(),
+            tls_allowed: Default::default(),
+            tls_allowed_dirty: false,
             snapshot_asked: HashMap::new(),
             dns: TunnelTracker::new(60_000, rules_burst),
             dns_odd: VecDeque::new(),
@@ -928,6 +932,16 @@ impl Engine {
         }
     }
 
+    /// Replaces the saved allow list, as read at start.
+    pub fn restore_tls_allowed(&mut self, list: aegis_core::tls::TlsAllow) {
+        self.tls_allowed = list;
+    }
+
+    /// The allow list, if it changed since the last time it was taken.
+    pub fn take_tls_allowed_if_changed(&mut self) -> Option<aegis_core::tls::TlsAllow> {
+        std::mem::take(&mut self.tls_allowed_dirty).then(|| self.tls_allowed.clone())
+    }
+
     /// Adds to the block list of a running engine; used by the simulator.
     pub(crate) fn block_fingerprint(&mut self, ja4: &str) {
         let list = &mut self.config.rules.tls_blocklist;
@@ -938,8 +952,8 @@ impl Engine {
 
     /// The JA4 of one outgoing TLS connection. Opens a machine-level incident
     /// when it is on the block list. It never blocks anything itself.
-    pub fn tls_hello(&mut self, ja4: &str, destination: &str, program: Option<&Path>) {
-        let program = program.map_or_else(
+    pub fn tls_hello(&mut self, ja4: &str, destination: &str, program_path: Option<&Path>) {
+        let program = program_path.map_or_else(
             || "a program that had already disconnected".to_string(),
             |p| p.display().to_string(),
         );
@@ -947,11 +961,29 @@ impl Engine {
         if rules.tls_log && self.tls_seen.len() < 1000 && self.tls_seen.insert(ja4.to_string()) {
             tracing::info!("new TLS fingerprint {ja4} from {program} to {destination}");
         }
-        if !rules.tls_blocklist.iter().any(|f| f == ja4) {
+        let listed = rules.tls_blocklist.iter().any(|f| f == ja4);
+        let learning = rules.tls_learn;
+        let path = program_path.map(|p| p.to_string_lossy().replace('\\', "/"));
+        if let (true, Some(path)) = (learning, &path) {
+            // Learning records what a program does; it never alerts on it.
+            if self.tls_allowed.permits(path, ja4) != Some(true)
+                && self.tls_allowed.allow(path, ja4)
+            {
+                self.tls_allowed_dirty = true;
+            }
+        }
+        let unfamiliar = !learning
+            && path
+                .as_deref()
+                .is_some_and(|p| self.tls_allowed.permits(p, ja4) == Some(false));
+        if !listed && !unfamiliar {
             return;
         }
-        let note =
-            format!("{program} connected to {destination} with blocked TLS fingerprint {ja4}");
+        let note = if listed {
+            format!("{program} connected to {destination} with blocked TLS fingerprint {ja4}")
+        } else {
+            format!("{program} connected to {destination} with TLS fingerprint {ja4}, which it has not used before")
+        };
         let now = crate::unix_secs();
         let open = self
             .incidents
@@ -1636,6 +1668,40 @@ pub(crate) mod tests {
         assert_eq!(tls.len(), 1);
         assert_eq!(tls[0].log.len(), 1);
         assert!(tls[0].log[0].contains("/tmp/x"));
+    }
+
+    #[test]
+    fn a_remembered_program_with_a_new_fingerprint_is_flagged() {
+        let keys = OperatorKeys::generate();
+        let (mut engine, _) = trained(Mode::Enforce, Arc::default(), &keys, 2);
+        let (usual, odd) = (
+            "t13d1516h2_8daaf6152771_e5627efa2ab1",
+            "t13d0000h2_000000000000_000000000000",
+        );
+        let curl = Some(Path::new("/usr/bin/curl"));
+        let open = |e: &Engine| {
+            e.incidents()
+                .iter()
+                .filter(|i| i.kind == IncidentKind::Tls)
+                .count()
+        };
+        // While learning, anything goes and is remembered.
+        engine.config.rules.tls_learn = true;
+        engine.tls_hello(usual, "203.0.113.5:443", curl);
+        engine.tls_hello(odd, "203.0.113.5:443", curl);
+        assert_eq!(open(&engine), 0);
+        assert!(engine.take_tls_allowed_if_changed().is_some());
+        assert!(engine.take_tls_allowed_if_changed().is_none());
+        // Learning over: start again from only the usual one.
+        let mut list = aegis_core::tls::TlsAllow::default();
+        list.allow("/usr/bin/curl", usual);
+        engine.restore_tls_allowed(list);
+        engine.config.rules.tls_learn = false;
+        engine.tls_hello(usual, "203.0.113.5:443", curl);
+        engine.tls_hello(odd, "203.0.113.5:443", Some(Path::new("/usr/bin/wget")));
+        assert_eq!(open(&engine), 0, "an unlisted program is not judged");
+        engine.tls_hello(odd, "198.51.100.9:443", curl);
+        assert_eq!(open(&engine), 1);
     }
 
     #[test]

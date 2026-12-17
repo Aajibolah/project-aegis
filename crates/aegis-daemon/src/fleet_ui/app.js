@@ -13,7 +13,8 @@ let timer = null;
 function headers() { return token ? { Authorization: "Bearer " + token } : {}; }
 
 async function api(path, options) {
-  const r = await fetch(path, { ...(options || {}), headers: { ...headers(), ...((options && options.headers) || {}) } });
+  // The extra header is what lets a signed-in browser change anything.
+  const r = await fetch(path, { ...(options || {}), headers: { "X-Aegis-Fleet": "1", ...headers(), ...((options && options.headers) || {}) } });
   if (r.status === 401) throw Object.assign(new Error("Sign in"), { auth: true });
   return r;
 }
@@ -128,7 +129,7 @@ async function refresh() {
     notices = await n.json();
     $("login").hidden = true;
     $("app").hidden = false;
-    $("signout").hidden = !token;
+    $("signout").hidden = false;
     renderMachines();
     renderNotices();
   } catch (e) {
@@ -137,9 +138,19 @@ async function refresh() {
   }
 }
 
+async function offerSso() {
+  try {
+    const r = await fetch("/auth/status");
+    $("sso").hidden = !(r.ok && (await r.json()).oidc);
+  } catch (e) {
+    $("sso").hidden = true;
+  }
+}
+
 function showLogin(message) {
   clearInterval(timer);
   token = "";
+  offerSso();
   sessionStorage.removeItem(KEY);
   $("app").hidden = true;
   $("login").hidden = false;
@@ -176,7 +187,11 @@ $("login-form").addEventListener("submit", (e) => {
   sessionStorage.setItem(KEY, token);
   start();
 });
-$("signout").addEventListener("click", () => showLogin(""));
+$("signout").addEventListener("click", async () => {
+  // Ends a single sign-on session too; a token sign-in has nothing to end.
+  try { await api("/auth/logout", { method: "POST" }); } catch (e) { /* not signed in that way */ }
+  showLogin("");
+});
 for (const id of ["f-machine", "f-tier"]) $(id).addEventListener("change", renderNotices);
 $("f-text").addEventListener("input", renderNotices);
 $("policy-send").addEventListener("click", async () => {

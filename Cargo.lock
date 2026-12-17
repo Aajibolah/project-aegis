@@ -89,6 +89,7 @@ dependencies = [
  "aegis-platform",
  "anyhow",
  "axum",
+ "base64",
  "dashmap",
  "hex",
  "hmac",

@@ -12,6 +12,8 @@ button, input, select { font:inherit; color:inherit; background:var(--panel); bo
 button { cursor:pointer; }
 button:hover { border-color:var(--muted); }
 input[type=password], input[type=search] { min-width:0; width:100%; max-width:360px; }
+a.button { display:inline-block; font:inherit; color:inherit; background:var(--panel); border:1px solid var(--line); border-radius:8px; padding:7px 12px; text-decoration:none; }
+a.button:hover { border-color:var(--muted); }
 form { display:flex; gap:8px; flex-wrap:wrap; }
 .cards { display:grid; grid-template-columns:repeat(auto-fit,minmax(150px,1fr)); gap:12px; margin-top:20px; }
 .card { background:var(--panel); border:1px solid var(--line); border-radius:12px; padding:14px 16px; display:flex; flex-direction:column; }

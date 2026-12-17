@@ -24,7 +24,6 @@ Released versions and planned capabilities. Dates and details for each release a
 - eBPF sensors
 - Copy-on-write snapshots before damage
 - TPM-sealed operator and recovery keys
-- Native OIDC sign-in for the fleet server
 
 ## Under evaluation
 

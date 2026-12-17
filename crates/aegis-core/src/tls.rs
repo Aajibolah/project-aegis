@@ -256,6 +256,82 @@ pub fn is_ja4(text: &str) -> bool {
         && parts.next().is_none()
 }
 
+/// Which TLS fingerprints each program is expected to use. A program that is
+/// listed and then shows one that is not is worth a look: a different TLS
+/// library inside a familiar name is how some implants hide. Programs that
+/// are not listed are not judged.
+#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct TlsAllow {
+    programs: std::collections::BTreeMap<String, std::collections::BTreeSet<String>>,
+}
+
+impl TlsAllow {
+    /// Adds a fingerprint for a program. False if either is malformed.
+    pub fn allow(&mut self, program: &str, ja4: &str) -> bool {
+        if !program.starts_with('/') || !is_ja4(ja4) {
+            return false;
+        }
+        self.programs
+            .entry(program.to_string())
+            .or_default()
+            .insert(ja4.to_string());
+        true
+    }
+
+    /// Removes one fingerprint, or the whole program when `ja4` is `None`.
+    pub fn forget(&mut self, program: &str, ja4: Option<&str>) -> bool {
+        match ja4 {
+            None => self.programs.remove(program).is_some(),
+            Some(f) => {
+                let removed = self.programs.get_mut(program).is_some_and(|s| s.remove(f));
+                if self.programs.get(program).is_some_and(|s| s.is_empty()) {
+                    self.programs.remove(program);
+                }
+                removed
+            }
+        }
+    }
+
+    /// `None` when the program has no list, so there is nothing to compare.
+    pub fn permits(&self, program: &str, ja4: &str) -> Option<bool> {
+        self.programs.get(program).map(|s| s.contains(ja4))
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.programs.is_empty()
+    }
+
+    pub fn programs(&self) -> impl Iterator<Item = (&str, impl Iterator<Item = &str>)> {
+        self.programs
+            .iter()
+            .map(|(p, s)| (p.as_str(), s.iter().map(String::as_str)))
+    }
+
+    /// Reads a list from JSON text, refusing anything malformed.
+    pub fn from_json(text: &str) -> Result<Self, String> {
+        let read: Self = serde_json::from_str(text).map_err(|e| e.to_string())?;
+        for (program, set) in &read.programs {
+            if !program.starts_with('/') || set.iter().any(|f| !is_ja4(f)) {
+                return Err(format!(
+                    "{program}: programs must be full paths and fingerprints JA4"
+                ));
+            }
+        }
+        Ok(read)
+    }
+
+    pub fn to_json(&self) -> String {
+        serde_json::to_string_pretty(self).unwrap_or_default()
+    }
+
+    /// Adds everything from `other`.
+    pub fn merge(&mut self, other: Self) {
+        for (program, set) in other.programs {
+            self.programs.entry(program).or_default().extend(set);
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -319,6 +395,26 @@ mod tests {
         assert!(is_ja4(EXAMPLE));
         assert!(!is_ja4("t13d1516h2_8daaf6152771"));
         assert!(!is_ja4("evil"));
+    }
+
+    #[test]
+    fn the_allow_list_judges_only_listed_programs() {
+        let mut list = TlsAllow::default();
+        assert!(list.allow("/usr/bin/curl", EXAMPLE));
+        assert!(!list.allow("curl", EXAMPLE));
+        assert!(!list.allow("/usr/bin/curl", "nonsense"));
+        assert_eq!(list.permits("/usr/bin/curl", EXAMPLE), Some(true));
+        assert_eq!(
+            list.permits("/usr/bin/curl", "t13d0000h2_000000000000_000000000000"),
+            Some(false)
+        );
+        assert_eq!(list.permits("/usr/bin/wget", EXAMPLE), None);
+        // Saved and read back, and bad files are refused.
+        assert_eq!(TlsAllow::from_json(&list.to_json()).unwrap(), list);
+        assert!(TlsAllow::from_json(r#"{"programs":{"rel":["x"]}}"#).is_err());
+        assert!(TlsAllow::from_json("not json").is_err());
+        assert!(list.forget("/usr/bin/curl", Some(EXAMPLE)));
+        assert!(list.is_empty());
     }
 
     #[test]

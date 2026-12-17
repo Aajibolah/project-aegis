@@ -335,6 +335,9 @@ pub struct Rules {
     pub tls_blocklist: Vec<String>,
     /// Log every new JA4 seen, with its program, to help build that list.
     pub tls_log: bool,
+    /// Remember which fingerprints each program uses, and alert later when a
+    /// remembered program uses a new one. Turn on for a while, then off.
+    pub tls_learn: bool,
 }
 
 /// Unix-style text of a path, so rules written for the protected machine
@@ -509,6 +512,7 @@ impl Default for Rules {
             snapshot_volumes: Vec::new(),
             tls_blocklist: Vec::new(),
             tls_log: false,
+            tls_learn: false,
         }
     }
 }

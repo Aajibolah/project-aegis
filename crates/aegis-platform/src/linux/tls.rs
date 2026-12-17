@@ -68,7 +68,7 @@ pub fn start(sender: SyncSender<TlsHello>) -> Result<String, PlatformError> {
                 }
                 // Only what this machine sends: what clients send to a server
                 // here says nothing about programs running here.
-                if direction != libc::PACKET_OUTGOING as u8 {
+                if direction != libc::PACKET_OUTGOING {
                     continue;
                 }
                 let Some(segment) = tcp_segment(&buf[..n as usize]) else {

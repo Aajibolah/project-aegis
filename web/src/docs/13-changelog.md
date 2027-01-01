@@ -2,6 +2,11 @@
 
 What changed in each release, in plain words. The full technical list is in [CHANGELOG.md](https://github.com/Aajibolah/project-aegis/blob/main/CHANGELOG.md) in the repository, and each release has its own notes on the [releases page](https://github.com/Aajibolah/project-aegis/releases).
 
+## 0.8.0 (January 2027)
+
+- `aegisd explain` describes an incident in plain words. It works on its own, and can also ask a language model running on the same machine for a longer explanation. See [Explain an incident](#/docs/alerts-and-audit).
+- Website: an animation on the home page follows events through the five stages.
+
 ## 0.7.0 (December 2026)
 
 - Fleet server: sign in with OpenID Connect (Google, Microsoft, Okta, Keycloak and others) for people you list.

@@ -4,6 +4,10 @@ Each version lists what it released. Pre-releases are marked on the [releases pa
 
 ## Unreleased
 
+### Website
+
+- The landing page has an animation under the hero that follows events through five stages: watch, learn, score, decide and contain. It can be paused, and stays still for visitors who ask for reduced motion.
+
 ### Incident explainer
 
 - `aegisd explain [ID]` describes an incident in plain words. The summary is written by Aegis itself; with `--model` it also asks a model running on this machine (Ollama, or llama.cpp and LM Studio with `--style openai`). The model address must be local, the model only returns text, and incident text is cleaned and fenced as untrusted before it is read.

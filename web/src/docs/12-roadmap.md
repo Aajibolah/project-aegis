@@ -6,6 +6,7 @@ Released versions and planned capabilities. Dates and details for each release a
 
 | Version | Scope |
 |---|---|
+| 0.8.0 | Plain-language incident explanations, with an optional local model |
 | 0.7.0 | Fleet single sign-on (OIDC). Per-program TLS allow list |
 | 0.6.0 | TLS client fingerprinting (JA4). LVM snapshots at containment |
 | 0.5.0 | Command-line and SSH authentication monitoring (Linux). Fleet web console. Btrfs and ZFS snapshots at containment. Opt-in telemetry |

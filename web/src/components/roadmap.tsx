@@ -64,11 +64,18 @@ const milestones: Milestone[] = [
     points: ["TLS client fingerprints (JA4)", "LVM snapshots at containment"],
   },
   {
-    stage: "current",
+    stage: "passed",
     tag: "0.7.0",
     date: "Dec 17, 2026",
     title: "Sign-in and learned network habits",
     points: ["Fleet sign-in with OpenID Connect", "Per-program TLS fingerprint allow list"],
+  },
+  {
+    stage: "current",
+    tag: "0.8.0",
+    date: "Jan 1, 2027",
+    title: "Incidents in plain words",
+    points: ["aegisd explain describes what happened", "Optional explanation from a model on the same machine"],
   },
   {
     stage: "upcoming",

@@ -2,7 +2,9 @@
 
 Each version lists what it released. Pre-releases are marked on the [releases page](https://github.com/Aajibolah/project-aegis/releases).
 
-## Unreleased
+## 0.8.0 (2027-01-01)
+
+- Version 0.8.0: `aegisd explain` and a new landing page animation. The changes are listed below. The daemon is unchanged from 0.7.0. No macOS download.
 
 ### Website
 

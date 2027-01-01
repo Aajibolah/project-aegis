@@ -19,9 +19,7 @@ export function useInView<T extends Element>({ once = false, threshold = 0.25 } 
   return [ref, inView] as const
 }
 
-const query = "(prefers-reduced-motion: reduce)"
-
-export function useReducedMotion() {
+export function useMediaQuery(query: string) {
   return useSyncExternalStore(
     (cb) => {
       const m = window.matchMedia(query)
@@ -31,3 +29,5 @@ export function useReducedMotion() {
     () => window.matchMedia(query).matches,
   )
 }
+
+export const useReducedMotion = () => useMediaQuery("(prefers-reduced-motion: reduce)")

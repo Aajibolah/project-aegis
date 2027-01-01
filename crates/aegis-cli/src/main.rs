@@ -1,5 +1,7 @@
 //! `aegisd`: the Project Aegis command line.
 
+mod explain;
+
 use std::{
     fs,
     io::{BufRead, BufReader},
@@ -269,6 +271,26 @@ enum Command {
     Telemetry {
         #[command(subcommand)]
         action: TelemetryAction,
+    },
+    /// Explain an incident in plain words. Add a model running on this
+    /// machine (such as Ollama) for a longer, friendlier explanation.
+    Explain {
+        /// Incident id. Without it, the newest open one.
+        id: Option<String>,
+        /// Only the summary Aegis writes itself; no model.
+        #[arg(long)]
+        no_model: bool,
+        /// Model name, for example `llama3.2`.
+        #[arg(long, default_value = "llama3.2")]
+        model: String,
+        /// Where the model server listens. It must be on this machine.
+        #[arg(long, default_value = "http://127.0.0.1:11434")]
+        model_url: String,
+        /// Request format: `ollama`, or `openai` for llama.cpp and LM Studio.
+        #[arg(long, value_enum, default_value = "ollama")]
+        style: explain::Style,
+        #[command(flatten)]
+        server: Server,
     },
     /// The TLS fingerprints each program is expected to use.
     Tls {
@@ -920,6 +942,32 @@ async fn main() -> Result<()> {
         Command::Audit { action } => audit(&state, action)?,
         Command::NotifyTest { rules } => notify_test(&rules)?,
         Command::Tls { action } => tls_list(&state, action)?,
+        Command::Explain {
+            id,
+            no_model,
+            model,
+            model_url,
+            style,
+            server,
+        } => {
+            if !no_model {
+                explain::local_only(&model_url)?;
+            }
+            let list = api(&state, &server, "GET", "/api/incidents", None)?;
+            let list = list.as_array().cloned().unwrap_or_default();
+            let incident = explain::choose(&list, id.as_deref())?;
+            println!("{}", explain::plain(incident));
+            if !no_model {
+                match explain::ask(&model_url, &model, style, &explain::prompt(incident)) {
+                    Ok(answer) => println!(
+                        "Explanation from {model}, running on this machine. A model can be wrong; the facts above come from Aegis.\n\n{answer}"
+                    ),
+                    Err(e) => println!(
+                        "No model explanation: {e}\nStart your local model server, or use --no-model to hide this message."
+                    ),
+                }
+            }
+        }
         Command::Telemetry { action } => match action {
             TelemetryAction::Show { rules } => telemetry_show(rules.as_deref())?,
         },

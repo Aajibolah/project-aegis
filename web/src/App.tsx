@@ -8,6 +8,7 @@ import { Button } from "@/components/ui/button"
 import { Card } from "@/components/ui/card"
 import { DOWNLOAD, REPO, VERSION } from "@/lib/site"
 import { cn } from "@/lib/utils"
+import { HeroFlow } from "@/sections/hero-flow"
 import { Workflow } from "@/sections/workflow"
 
 
@@ -85,7 +86,7 @@ export default function App() {
       </header>
 
       <main id="top">
-        <div className="mx-auto max-w-5xl px-5 pt-24 pb-20 sm:pt-32">
+        <div className="mx-auto max-w-5xl px-5 pt-24 pb-12 sm:pt-32">
           <Reveal>
             <Badge variant="outline" className="gap-2 py-1">
               <span className="size-1.5 rounded-full bg-tier1" /> Early preview · version {VERSION} · open source
@@ -105,6 +106,8 @@ export default function App() {
             <Button asChild size="lg" variant="ghost"><a href="#/docs"><BookOpen /> Read the docs</a></Button>
           </Reveal>
         </div>
+
+        <HeroFlow />
 
         <Section id="about" title="What Aegis means" lead="In Greek myth the aegis was the shield of Zeus and Athena. It did not attack. It stood between the god and whatever was coming.">
           <div className="grid grid-cols-[minmax(0,1fr)] gap-x-10 gap-y-8 sm:grid-cols-2">

@@ -209,8 +209,8 @@ pub fn choose<'a>(incidents: &'a [Value], id: Option<&str>) -> Result<&'a Value>
 mod tests {
     use super::*;
     use std::{
-        io::{Read, Write},
-        net::TcpListener,
+        io::{BufRead, BufReader, Read, Write},
+        net::{TcpListener, TcpStream},
     };
 
     fn sample() -> Value {
@@ -266,17 +266,45 @@ mod tests {
         assert!(choose(&list, Some("zz")).is_err());
     }
 
+    /// Reads one whole request: the request line and the JSON body.
+    /// ureq sends the headers and the body separately, so one `read` may miss the body.
+    fn read_request(from: &mut BufReader<TcpStream>) -> (String, Value) {
+        let mut first = String::new();
+        from.read_line(&mut first).unwrap();
+        let mut length = 0;
+        loop {
+            let mut line = String::new();
+            from.read_line(&mut line).unwrap();
+            let line = line.trim_end();
+            if line.is_empty() {
+                break;
+            }
+            let (name, value) = line.split_once(':').unwrap();
+            if name.eq_ignore_ascii_case("content-length") {
+                length = value.trim().parse().unwrap();
+            }
+        }
+        let mut body = vec![0; length];
+        from.read_exact(&mut body).unwrap();
+        (first, serde_json::from_slice(&body).unwrap())
+    }
+
     #[test]
     fn a_local_model_answer_is_read_and_cleaned() {
         let server = TcpListener::bind("127.0.0.1:0").unwrap();
         let port = server.local_addr().unwrap().port();
         let t = std::thread::spawn(move || {
             let (mut s, _) = server.accept().unwrap();
-            let mut buf = [0u8; 8192];
-            let n = s.read(&mut buf).unwrap();
-            let seen = String::from_utf8_lossy(&buf[..n]).to_string();
+            // So that a broken request fails the test instead of hanging it.
+            s.set_read_timeout(Some(Duration::from_secs(30))).unwrap();
+            let mut from = BufReader::new(s.try_clone().unwrap());
+            let seen = read_request(&mut from);
             let body = r#"{"response":"Looks like a file sweep.\u001b[2J"}"#;
             write!(s, "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{body}", body.len()).unwrap();
+            // Wait for the client to hang up. Closing with request bytes unread resets
+            // the connection, and macOS then refuses the client's socket timeouts (EINVAL).
+            let extra = from.read(&mut [0u8; 1]).unwrap();
+            assert_eq!(extra, 0, "the client sent more than one request");
             seen
         });
         let out = ask(
@@ -288,6 +316,9 @@ mod tests {
         .unwrap();
         assert!(out.starts_with("Looks like a file sweep."));
         assert!(!out.contains('\u{1b}'));
-        assert!(t.join().unwrap().contains("/api/generate"));
+        let (first, body) = t.join().unwrap();
+        assert!(first.starts_with("POST /api/generate "), "{first}");
+        assert_eq!(body["model"], "m");
+        assert_eq!(body["prompt"], "hi");
     }
 }

@@ -8,6 +8,10 @@ Each version lists what it released. Pre-releases are marked on the [releases pa
 
 - `aegisd explain [ID]` describes an incident in plain words. The summary is written by Aegis itself; with `--model` it also asks a model running on this machine (Ollama, or llama.cpp and LM Studio with `--style openai`). The model address must be local, the model only returns text, and incident text is cleaned and fenced as untrusted before it is read.
 
+### Tests
+
+- The `aegisd explain` test's stand-in model server reads the whole request and waits for the client to hang up, so the test no longer fails at random on macOS. `aegisd` itself is unchanged.
+
 ## 0.7.0 (2026-12-17)
 
 - Version 0.7.0: fleet single sign-on (OIDC) and the per-program TLS allow list. The changes are listed below. No macOS download.

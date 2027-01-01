@@ -115,6 +115,46 @@
   .travel { transition: none !important; }
 }
 
+/* Animation under the hero: events travel along lines through the five stages. */
+.flow-fade {
+  /* Fades only the space outside the 1200px drawing, so labels stay readable. */
+  --edge: max(24px, (100vw - 1200px) / 2);
+  mask-image: linear-gradient(to right, transparent, black var(--edge), black calc(100% - var(--edge)), transparent);
+}
+.flow-zone {
+  opacity: 0.5;
+  transition: opacity 600ms var(--ease-out-strong);
+}
+.flow-zone-on { opacity: 1; }
+.flow-line {
+  stroke: oklch(1 0 0 / 14%);
+  transition: stroke 600ms var(--ease-out-strong);
+}
+.flow-zone-on .flow-line { stroke: oklch(1 0 0 / 26%); }
+.flow-text {
+  fill: var(--muted-foreground);
+  font-family: var(--font-mono);
+  font-size: 11px;
+}
+.flow-node > circle:first-child {
+  fill: var(--card);
+  stroke: oklch(1 0 0 / 22%);
+  transition: stroke 400ms var(--ease-out-strong);
+}
+.flow-node-on > circle:first-child { stroke: var(--signal); }
+.flow-glyph { stroke: var(--muted-foreground); stroke-width: 1.5; }
+.flow-solid { fill: var(--muted-foreground); }
+.flow-node-on .flow-glyph { stroke: var(--signal); }
+.flow-node-on .flow-solid { fill: var(--signal); }
+.flow-lamp { opacity: 0.2; transition: opacity 250ms var(--ease-out-strong); }
+.flow-lamp[data-on="true"] { opacity: 1; }
+.flow-gate { stroke: currentColor; stroke-width: 1.5; opacity: 0.45; transition: opacity 250ms var(--ease-out-strong); }
+.flow-gate[data-on="true"] { opacity: 1; fill: color-mix(in oklab, currentColor 22%, transparent); }
+@media (max-width: 767px) {
+  .flow-fade { mask-image: linear-gradient(to bottom, black 94%, transparent); }
+  .flow-text { font-size: 10px; }
+}
+
 /* Roadmap timeline: the rail fills, milestones rise in, the current one pulses. */
 .tl-fill {
   transform-origin: top;
